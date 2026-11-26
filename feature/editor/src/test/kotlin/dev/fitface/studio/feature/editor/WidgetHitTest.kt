@@ -527,6 +527,25 @@ class WidgetHitTest {
         assertEquals(0..246, placeableRange(guide(1, 20, 20, 10, 10), 256, horizontal = true))
     }
 
+    /**
+     * A flat Rule may hang off the left or right like any widget, but no part of it past the
+     * top or bottom: a 4 px line at y = 0 boot-looped a watch (issue #20). An upright one stays
+     * whole on the face both ways. The box is centred on the line, so y = 2 is as high as it goes.
+     */
+    @Test
+    fun aStraightRuleStopsAtTheEdgesTheWatchCannotDrawPast() {
+        // 00106's battery line, (14,256)-(242,256) at 4 px: its box is rows 254..257.
+        val flat = guide(13, 14, 256, 228, 4).copy(type = 7, drawOffsetY = -2, mustStayOnFaceY = true)
+        assertEquals("unchanged: it may hang off the side", -206..234, placeableRange(flat, 256, horizontal = true))
+        assertEquals(0..398, placeableRange(flat, 402, horizontal = false))
+        assertEquals(4, keepOnFace(flat, 4, horizontal = false))
+        assertEquals(offFaceKeepVisible(228), keepOnFace(flat, 228, horizontal = true))
+
+        val upright = guide(13, 40, 250, 8, 50).copy(type = 7, drawOffsetX = -4, mustStayOnFaceX = true, mustStayOnFaceY = true)
+        assertEquals(0..248, placeableRange(upright, 256, horizontal = true))
+        assertEquals(0..352, placeableRange(upright, 402, horizontal = false))
+    }
+
     private fun guide(
         globalIndex: Int,
         x: Int,

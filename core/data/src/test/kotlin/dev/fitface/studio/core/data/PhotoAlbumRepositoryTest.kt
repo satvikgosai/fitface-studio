@@ -17,6 +17,7 @@ import dev.fitface.studio.core.model.DraftPhoto
 import dev.fitface.studio.core.model.PhotoDraft
 import dev.fitface.studio.core.model.ImagePlacement
 import dev.fitface.studio.core.model.KeptPhoto
+import dev.fitface.studio.core.model.MAX_ALBUM_PHOTO_BYTES
 import dev.fitface.studio.core.model.PhotoAlbumFace
 import dev.fitface.studio.core.model.PhotoClock
 import dev.fitface.studio.core.model.PhotoClockColour
@@ -76,6 +77,53 @@ class PhotoAlbumRepositoryTest {
         val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         val centre = decoded.getPixel(128, 201)
         assertTrue(Color.blue(centre) > 230 && Color.red(centre) < 30 && Color.green(centre) < 30)
+    }
+
+    /** Sent at the watch's own colour precision: it looks the same there and the file is smaller. */
+    @Test
+    fun aPhotoIsSentAtTheWatchsOwnColourPrecision() = runBlocking {
+        val bytes = repository(jpeg(800, 400)).encode("content://fitface/photo.jpg", ImagePlacement(fit = ImageFit.COVER)).copyBytes()
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        for (x in 0 until 256 step 7) for (y in 0 until 402 step 7) {
+            val pixel = decoded.getPixel(x, y)
+            assertEquals(0, Color.red(pixel) and 0x07)
+            assertEquals(0, Color.green(pixel) and 0x03)
+            assertEquals(0, Color.blue(pixel) and 0x07)
+        }
+    }
+
+    /**
+     * A photo too detailed to fit at the watch's precision is sent coarser, inside the size the
+     * watch has the memory to decode (issue #20), rather than left to restart it.
+     */
+    @Test
+    fun aDetailedPhotoIsMadeCoarserUntilTheWatchCanDecodeIt() = runBlocking {
+        // Four levels per channel, with detail in the bits the watch keeps but a coarser step drops.
+        val random = java.util.Random(20)
+        val argb = IntArray(256 * 402) {
+            val level = { bits: Int -> (random.nextInt(4) * 85 + random.nextInt(2) * (1 shl bits)).coerceAtMost(255) }
+            (0xFF shl 24) or (level(3) shl 16) or (level(2) shl 8) or level(3)
+        }
+        val full = png(argb)
+        assertTrue("premise: ${full.size} bytes at full colour", full.size > MAX_ALBUM_PHOTO_BYTES)
+        val sent = repository(full).encode("content://fitface/detail.png", ImagePlacement(fit = ImageFit.STRETCH)).copyBytes()
+        assertTrue("${sent.size} bytes", sent.size <= MAX_ALBUM_PHOTO_BYTES)
+        // Not at the watch's precision but a coarser one: 16 reds, spread over 0..255.
+        val decoded = BitmapFactory.decodeByteArray(sent, 0, sent.size)
+        for (x in 0 until 256 step 5) for (y in 0 until 402 step 5) assertEquals(0, Color.red(decoded.getPixel(x, y)) % 17)
+    }
+
+    @Test
+    fun aPhotoTooDetailedAtEveryPrecisionSaysSo() {
+        val random = java.util.Random(20)
+        val noise = png(IntArray(256 * 402) { random.nextInt() or (0xFF shl 24) })
+        val error = assertThrows(WatchFaceException::class.java) {
+            runBlocking { repository(noise).encode("content://fitface/noise.png", ImagePlacement(fit = ImageFit.STRETCH)) }
+        }
+        assertEquals(
+            "This photo has too much fine detail for the watch's memory. Choose another, or zoom in on part of it.",
+            error.userMessage,
+        )
     }
 
     @Test
@@ -297,6 +345,11 @@ class PhotoAlbumRepositoryTest {
             zip.closeEntry()
         }
     }.toByteArray()
+
+    private fun png(argb: IntArray): ByteArray {
+        val bitmap = Bitmap.createBitmap(argb, 256, 402, Bitmap.Config.ARGB_8888)
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
 
     private fun jpeg(width: Int, height: Int, solid: Int? = null): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

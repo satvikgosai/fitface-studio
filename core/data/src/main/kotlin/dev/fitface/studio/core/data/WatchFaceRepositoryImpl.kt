@@ -4223,6 +4223,8 @@ class WatchFaceRepositoryImpl @Inject constructor(
                 validationWarnings = report.warnings.map { it.code },
                 deliveryRefusals = delivery.refusals.map { it.code },
                 emptyVariants = delivery.emptyVariants,
+                linesPastEdge = delivery.linesPastEdge,
+                heavyPictures = delivery.heavyPictures,
                 isDirty = currentContainer !== originalContainer,
                 undoKind = undoSteps.lastOrNull()?.kind,
                 redoKind = redoSteps.lastOrNull()?.kind,

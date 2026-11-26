@@ -702,6 +702,15 @@ a horizontal segment from `(14, 256)` to `(242, 256)`, symmetric in a 256-wide
 panel, with a final type-word of 4 for thickness and three ARGB words for colour.
 That is the divider rule under the clock.
 
+**Drawn centred, from the first endpoint** (instruction-level, AZA3). The constructor
+(`0x2C10588C`) makes an LVGL `lv_line` with the stored endpoints as its points, and the
+update (`0x2C1056C0`) sets the second point to `start + (end − start) × percent / 100`,
+truncated toward zero, so only the filled part is drawn. A piece whose points share a row is
+drawn flat over rows `y − t/2 … y + (t−1)/2`; one sharing a column, upright over columns
+`x − t/2 … x + (t−1)/2`; anything else slanted. So the stored `y` of a flat line is the middle
+of its thickness, not its top. Where a line may reach past the face is in
+[Lines past the face](#lines-past-the-face).
+
 ### Comp: four explicit text mini-programs — **proven**
 
 Each 100-byte record contains four 12-byte programs at `+0x24`, `+0x30`,
@@ -892,7 +901,10 @@ consistently:
 - `+0x34` not the number of styles present, or `+0x35` naming no style;
 - more than ten styles, or styles not numbered from zero without gaps.
 
-All 99 vendor containers and every edit the app makes pass these checks. The
+All 99 vendor containers and every edit the app makes pass these checks. Three things are
+reported on Install and still sent: empty styles, straight Rules past the face
+([Lines past the face](#lines-past-the-face)) and styles holding more pictures than any vendor
+style ([Picture memory](#picture-memory)). The
 `setting.bin` name slots are deliberately not checked: the watch never reads them, and
 `00018` stores `"00018_Overall image(Large)"` there.
 
@@ -925,6 +937,32 @@ accept/reject interval is `4,149,034..4,365,626`; the app treats 4 MiB as settle
 oversized-resize rejection, not a separate prohibition on enlarging shipped artwork.
 Imports and raster growth can also cross the ceiling.
 
+### Picture memory
+
+The watch holds every picture a style shows in memory while the face is on screen, and a
+face can run out of it well inside the size ceiling. Instruction-level, AZA3 (local firmware
+notes):
+
+- The image loader (`0x2C1043F8`) caches one payload per widget — a Sprite or an Animation
+  one frame at a time — allocated at its declared size plus 64 bytes from heap 3
+  (`0x2C1020E4`).
+- Heap 3 is 3 MiB of PSRAM (the region table at RAM `0x200F98B4`), shared with LVGL's
+  `lv_mem_alloc` and the Photos face's PNG decoding. A failed picture allocation asserts
+  ("wf cache %d failed"), and so does any other failed allocation in heap 3: its
+  malloc-failed hook is enabled (`vApplicationMallocFailedHook_heap6`).
+- The watch draws the current face again as it starts, so a face it cannot hold restarts it
+  over and over until it is reset (issue #20, "heavy media").
+
+`PictureMemory.residentBytes` adds up each widget's largest picture plus 64. The heaviest
+vendor style is `00015` style 0 at 725,188 bytes (`WATCH_PICTURE_MEMORY_PROVEN_BYTES`, pinned
+by `PictureMemoryTest`; median 265,572 over 410 styles), and the moving-background probes run
+on a watch reached 326,420. A 2026-11 census of every face on hand, including edited and
+exported projects, found nothing heavier than `00015`. How much more a watch holds is not
+known: the rest of heap 3 is used by the system at run time. Install warns about each style,
+and the always-on display, above 800 KB (`WATCH_PICTURE_MEMORY_WARN_BYTES`), a margin past the
+vendor figure taken by choice rather than evidence, and still sends. Photos for the Photos face
+are kept small for the same pool ([Direct install](direct-install.md#photos-for-the-photos-face)).
+
 ### Identity, layout and structural edits
 
 | Contract | Evidence / implementation |
@@ -932,7 +970,7 @@ Imports and raster growth can also cross the ceiling.
 | Panel geometry comes from the declared entry path, not image 0 | `panelSize`; `00022` starts with a 37×28 icon; `00108` styles 0–3 with a 204×204 dial |
 | Backgrounds are exactly widgets drawing panel-sized rasters | Multiple layers are legal (`00076`, `00089`); `backgroundImage` may be null. A raster widget is classed as a background layer by size only when its artwork is **exactly** the panel: all 388 such layers in the catalogue are exactly 256 × 402, and artwork larger than the panel is a widget turned or added past the edges (a 200 × 400 picture turned to 45° is 424 × 424) that must stay selectable |
 | Position is `origin + stored` | `WidgetLayout`, `drawLeft/drawTop`; write-back subtracts origin, never guesses from the sign |
-| A widget may hang past the panel edge | Vendor faces ship it: a 2026-10 census of the 99 containers found 44 rasters on five faces (`00002`, `00016`, `00023`, `00024`, `00096`) drawn up to 11 px past an edge, plus 159 text boxes; none is wholly off. The editor's one clamp, `constrainDragCoordinate` with `offFaceKeepVisible`, keeps a tenth of the drawn outline per axis (at least 10 px, at most all of it) on the panel for drag, nudge, set nudge and typed positions, and admits a starting position already further out. Write-back and the signed 16-bit range are unchanged. On a watch (2026-10-14), a Static, a Sprite, a Value and a turned Composite each placed half off a different edge were clipped cleanly at the panel, with nothing wrapped or moved |
+| A widget may hang past the panel edge, except a straight Rule ([Lines past the face](#lines-past-the-face)) | Vendor faces ship it: a 2026-10 census of the 99 containers found 44 rasters on five faces (`00002`, `00016`, `00023`, `00024`, `00096`) drawn up to 11 px past an edge, plus 159 text boxes; none is wholly off. The editor's one clamp, `constrainDragCoordinate` with `offFaceKeepVisible`, keeps a tenth of the drawn outline per axis (at least 10 px, at most all of it) on the panel for drag, nudge, set nudge and typed positions, and admits a starting position already further out. Write-back and the signed 16-bit range are unchanged. On a watch (2026-10-14), a Static, a Sprite, a Value and a turned Composite each placed half off a different edge were clipped cleanly at the panel, with nothing wrapped or moved |
 | Hand selection differs from rendering | `WidgetPlacement.HIDDEN` suppresses a false axis-aligned outline; hands still render and can be selected from the list |
 | Exact type schemas, not a generic minimum size | All 4,034 producer records have their type's exact size; a 40-byte Composite is not a valid 100-byte record |
 | Four alignment-reference fields only | Static/Hand `+0x1E`, Value/Composite `+0x22`, enabled by the adjacent code; see §7 |
@@ -972,6 +1010,30 @@ A file cannot supply a new live data source or arbitrary font program, recover l
 RGB565 precision, or safely change the panel identity/geometry. The two reference
 files contain no unreferenced raster or compression stage; shrinking artwork and
 bounded imported-resource deletion are separate editing mechanisms.
+
+### Lines past the face
+
+| Rule | Left or right edge | Top or bottom edge | Evidence |
+| --- | --- | --- | --- |
+| Flat | may cross | kept on the face | A flat 4 px line at `y = 0`, rows −2..1, boot-looped an SM-R390 (issue #20); at `y = 3` it drew. Flat lines past the left or right edge drew (reported 2026-11-20) |
+| Upright | kept on the face | kept on the face | No vendor face has one and none has been sent |
+| Slanted | may cross | may cross | Vendor lines cross every edge: `00066` from `y = 0` and to `y = 404`, `00089` from `y = 419` at 59 px |
+
+`RuleEdges` checks every reading from 0 to 100% the way the watch computes it, so a slanted
+line is reported when a low reading draws a flat piece of it past the top or bottom; none of the
+22 distinct vendor Rules does. Upright pieces of slanted lines stay allowed: `00066`'s water
+line draws one below the face at exactly 1%. Round caps are not counted. Why the flat line
+crashes is not established: the AZA3 drawing code, run under fit3-toolkit's emulator, draws
+it as rows 0–1 and writes nothing outside the screen buffer, so the fault is in something that
+emulator does not run.
+
+A straight Rule's box is centred across its line (`drawnExtents`), so a 4 px flat line goes no
+higher than `y = 2`. Drag, nudge, set nudge and typed positions keep the whole box on the face
+across the refused edges (`WidgetGuide.mustStayOnFaceX`/`Y`, `keepOnFace`), widened to admit a
+line already further out so it can be walked back. `DeliveryChecks` reports the rest
+(`linesPastEdge`): resizes, turns, imports and projects saved before the rule. Install warns
+about each line by name, pointing back to Canvas, and still sends. `RuleEdgesTest` pins the
+cases.
 
 ### Renumbering a face
 

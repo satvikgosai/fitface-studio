@@ -366,6 +366,15 @@
     <string name="editor_install_empty_style">%1$s has no widgets and may not appear on the watch. Add one or delete the style.</string>
     <string name="editor_install_empty_only_style">%1$s has no widgets and may not appear on the watch. Add one.</string>
     <string name="editor_install_empty_aod">The always-on display has no widgets and may show nothing. Add one.</string>
+    <!-- Shown on Install for each straight line past the face. Sending is still allowed. -->
+    <string name="editor_install_line_flat">%1$s: the %2$s line sticks out above or below the face. The watch may not be able to show this face. Move the line onto the face on Canvas.</string>
+    <string name="editor_install_line_flat_unnamed">%1$s: a flat line sticks out above or below the face. The watch may not be able to show this face. Move the line onto the face on Canvas.</string>
+    <string name="editor_install_line_upright">%1$s: an upright line sticks out past the edge of the face. The watch may not be able to show this face. Move the line onto the face on Canvas.</string>
+    <string name="editor_install_line_info">The watch draws a line’s thickness centred on it, half on each side. A flat line can reach past the left or right edge, but not the top or bottom. An upright line has to stay inside the face. Slanted lines can cross any edge.</string>
+    <!-- Shown on Install for each style holding more than 800 KB of pictures. Sending is still
+         allowed. -->
+    <string name="editor_install_heavy_pictures">%1$s holds %2$s of pictures. The watch may not be able to show a face this heavy.</string>
+    <string name="editor_install_heavy_pictures_info">The watch keeps a style’s pictures in memory while the face is on screen, and shares that memory with everything else it draws. Above about 800 KB, a face may need more than the watch has free. Fewer pictures, smaller ones, or a smaller moving background use less.</string>
     <string name="editor_audit_heading">Audit</string>
     <!-- The audit section is always on the page, so it needs something to say before the
          first commit of a session. -->

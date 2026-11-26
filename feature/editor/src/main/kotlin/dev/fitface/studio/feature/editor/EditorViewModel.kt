@@ -1838,7 +1838,8 @@ class EditorViewModel @Inject constructor(
 
     /**
      * Keeps a nudged widget on the panel: at least [offFaceKeepVisible] of it, so it can hang
-     * partly past an edge (issue #14) yet always be tapped again.
+     * partly past an edge (issue #14) yet always be tapped again — all of it across a
+     * straight Rule ([keepOnFace]).
      *
      * A nudge works in *stored* coordinates, and a stored coordinate is legitimately
      * negative — it is an offset from whatever the widget is positioned against, and a
@@ -1867,7 +1868,7 @@ class EditorViewModel @Inject constructor(
                     extent = widget.visualBounds.width,
                     canvasExtent = snapshot.preview.width,
                     drawOffset = widget.visualOffsetX,
-                    keepVisible = offFaceKeepVisible(widget.visualBounds.width),
+                    keepVisible = keepOnFace(widget, widget.visualBounds.width, horizontal = true),
                 ).roundToInt(),
                 origin = widget.originX,
             ),
@@ -1878,7 +1879,7 @@ class EditorViewModel @Inject constructor(
                     extent = widget.visualBounds.height,
                     canvasExtent = snapshot.preview.height,
                     drawOffset = widget.visualOffsetY,
-                    keepVisible = offFaceKeepVisible(widget.visualBounds.height),
+                    keepVisible = keepOnFace(widget, widget.visualBounds.height, horizontal = false),
                 ).roundToInt(),
                 origin = widget.originY,
             ),

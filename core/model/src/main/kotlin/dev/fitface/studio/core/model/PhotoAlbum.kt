@@ -12,8 +12,50 @@ const val PHOTO_ALBUM_LIMIT = 7
 const val ALBUM_PHOTO_WIDTH = 256
 const val ALBUM_PHOTO_HEIGHT = 402
 
-/** A 256 × 402 PNG of a photo is about 300 KB at worst; anything far past that is not one. */
-const val MAX_ALBUM_PHOTO_BYTES = 512 * 1024
+/**
+ * The largest photo PNG sent to the watch, which decodes it whole in the memory pool that holds
+ * the face's pictures and restarts when that pool runs out (issue #20). Decoding takes about the
+ * PNG's size plus 720 KB (AZA3, `0x2C10024C`); a 185 KB photo restarted a watch, and 96 KB is
+ * about a median photo at full colour, so no photo needs more than everyday photos did.
+ * [AlbumPhotoColours] brings a photo under it. The stock plugin sends any size.
+ */
+const val MAX_ALBUM_PHOTO_BYTES = 96 * 1024
+
+/**
+ * The colour precisions a photo is tried at, finest first, until its PNG fits in
+ * [MAX_ALBUM_PHOTO_BYTES]. The first is the watch's own (RGB565: it keeps the top 5, 6 and 5 bits
+ * of red, green and blue), so it looks the same on the watch and only makes the file smaller;
+ * the rest are coarser, for photos with a lot of fine detail.
+ */
+object AlbumPhotoColours {
+    class Precision(val red: Int, val green: Int, val blue: Int)
+
+    /** What the watch keeps of every photo. */
+    val WATCH = Precision(5, 6, 5)
+
+    val steps: List<Precision> = listOf(WATCH, Precision(4, 5, 4), Precision(4, 4, 4), Precision(3, 4, 3))
+
+    /** [argb] at [precision], opaque. */
+    fun reduced(argb: IntArray, precision: Precision): IntArray = IntArray(argb.size) { i ->
+        val pixel = argb[i]
+        (0xFF shl 24) or
+            (channel(pixel shr 16 and 0xFF, precision.red, WATCH.red) shl 16) or
+            (channel(pixel shr 8 and 0xFF, precision.green, WATCH.green) shl 8) or
+            channel(pixel and 0xFF, precision.blue, WATCH.blue)
+    }
+
+    /**
+     * At the watch's own precision the low bits are dropped, exactly as the watch drops them.
+     * Coarser, the nearest level is spread over 0..255, so white stays white; the watch's
+     * truncation keeps every such level apart.
+     */
+    private fun channel(value: Int, bits: Int, watchBits: Int): Int {
+        if (bits >= watchBits) return value and (0xFF shl (8 - watchBits)) and 0xFF
+        val top = (1 shl bits) - 1
+        val level = (value * top + 127) / 255
+        return (level * 255 + top / 2) / top
+    }
+}
 
 /**
  * The stock watch plugin's package. Found by this name alone, whatever its version: what the

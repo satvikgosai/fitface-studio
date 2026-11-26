@@ -215,6 +215,32 @@ const val WATCH_CONTAINER_BYTE_CEILING: Int = 4 * 1024 * 1024
  */
 const val WATCH_MAX_STYLES: Int = 10
 
+/**
+ * A Rule a watch is not known to survive drawing where it is, in [variant]: flat with its
+ * thickness past the top or bottom of the face, or [upright] and past any edge.
+ * [reading] names what it shows, where that is known.
+ */
+data class LinePastEdge(val variant: String, val globalIndex: Int, val upright: Boolean, val reading: String?)
+
+/**
+ * The most picture memory any Samsung style holds, `00015`'s first: a face at or below it is one
+ * the catalogue proves a watch draws. Measured by `PictureMemory.residentBytes`.
+ */
+const val WATCH_PICTURE_MEMORY_PROVEN_BYTES: Int = 725_188
+
+/**
+ * The picture memory Install warns above: 800 KB, a margin past [WATCH_PICTURE_MEMORY_PROVEN_BYTES]
+ * taken on purpose. Nothing heavier than `00015` has been sent to a watch (a 2026-11 census of every
+ * face on hand found none), so the margin is a chosen risk, not a measured one.
+ */
+const val WATCH_PICTURE_MEMORY_WARN_BYTES: Int = 800 * 1024
+
+/** [variant]'s widgets hold [bytes] of pictures in the watch's memory, past [WATCH_PICTURE_MEMORY_WARN_BYTES]. */
+data class HeavyPictures(val variant: String, val bytes: Long)
+
+/** Picture memory in kilobytes, the unit it is compared in, e.g. `1,120 KB`. */
+fun kilobytes(bytes: Long): String = String.format(java.util.Locale.US, "%,d KB", (bytes + 512) / 1024)
+
 /** Container sizes in the unit the watch's limit is quoted in, e.g. `4.16 MiB`. */
 fun mebibytes(bytes: Int): String =
     String.format(java.util.Locale.US, "%.2f MiB", bytes / (1024.0 * 1024.0))
@@ -727,6 +753,14 @@ data class WidgetGuide(
      */
     val drawOffsetX: Int = 0,
     val drawOffsetY: Int = 0,
+    /**
+     * No part of this widget may be moved past the face's left or right ([mustStayOnFaceX])
+     * or top or bottom ([mustStayOnFaceY]) edge, where every other widget may hang partly off.
+     * Set for straight Rules: a flat one whose thickness reached above the face boot-looped a
+     * watch, and an upright one has never been tried. See `RuleEdges`.
+     */
+    val mustStayOnFaceX: Boolean = false,
+    val mustStayOnFaceY: Boolean = false,
     val category: WidgetCategory = WidgetCategory.forWidgetType(type),
     /** Frames a Sprite indexes, from its `+0x20` count. Null for every other type. */
     val frameCount: Int? = null,
@@ -1018,6 +1052,10 @@ data class EditorSnapshot(
     val deliveryRefusals: List<String> = emptyList(),
     /** Styles, and the always-on display, with no widgets: sendable, but say so first. */
     val emptyVariants: List<String> = emptyList(),
+    /** Lines that keep this face from being sent until they are moved onto it. */
+    val linesPastEdge: List<LinePastEdge> = emptyList(),
+    /** Styles, and the always-on display, holding more pictures than any Samsung face: sendable, but say so first. */
+    val heavyPictures: List<HeavyPictures> = emptyList(),
     val isDirty: Boolean,
     /** What Undo would take back, or null when there is nothing to undo. */
     val undoKind: EditKind? = null,

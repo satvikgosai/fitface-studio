@@ -39,6 +39,10 @@ class DeliveryChecksTest {
             val report = DeliveryChecks.check(Fit3Container.parse(Files.readAllBytes(bin)), id)
             assertEquals(directory.name, emptyList<DeliveryChecks.Refusal>(), report.refusals)
             assertEquals(directory.name, emptyList<String>(), report.emptyVariants)
+            // No Samsung line is a straight one past the face, and no Samsung style is heavier
+            // than the heaviest Samsung style: both checks are measured against this sweep.
+            assertEquals(directory.name, emptyList<Any>(), report.linesPastEdge)
+            assertEquals(directory.name, emptyList<Any>(), report.heavyPictures)
             id
         }
         assertTrue("expected the catalogue, checked ${checked.size}", checked.size >= 99)

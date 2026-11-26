@@ -150,10 +150,21 @@ Each photo is a 256 × 402 PNG named `<md5 of its bytes>.png`, as the plugin pre
 drawn onto black and, if a colour was chosen, recoloured once by the Background page's rule.
 `AlbumPhoto` refuses anything else before it can be sent: the signature, an IHDR of exactly
 256 × 402 at 8-bit RGB or RGBA without interlace, every chunk's length and CRC, IEND last, and
-at most 512 KiB. It travels over the same transfer as a face, one channel per photo:
+at most 96 KiB (`MAX_ALBUM_PHOTO_BYTES`). It travels over the same transfer as a face, one channel per photo:
 the same file-info message, then the descriptor `33png,/user/wf/album/<name>,<size>`, where a
 container's is `33bin,/user/wf/<name>,<size>`. The plugin keeps one SPP session open across
 several files; this app repeats the proven per-file cycle instead.
+
+The size limit is the watch's memory, not the format. The watch converts each photo to RGB565
+by decoding the whole PNG in heap 3, the pool that holds the face's pictures, needing about the
+PNG's size plus 720 KB (AZA3 `0x2C10024C`; [Picture memory](bin-format.md#picture-memory)), and
+a failed allocation there restarts it. A detailed 185 KB photo did, on an SM-R390 (issue #20);
+the plugin, which sends any size, would send it the same way. So `AlbumPhotoColours` tries each
+photo at the watch's own RGB565 precision first, which the watch shows identically and which
+shrinks a typical photo's PNG by about 40%, then at 4-5-4, 4-4-4 and 3-4-3 bits, sending the
+first that fits; a photo that fits at none is refused with a message. 96 KiB is about a median
+photo at full colour (measured over 28 photos), so no photo needs more than everyday photos
+did; that this is enough is not yet proven on a watch.
 
 A request runs in this order, each command after the framework's `onSent` for the one before
 and a one-second pause:

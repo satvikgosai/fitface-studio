@@ -202,6 +202,14 @@ data class WidgetRecord(
     /** The whole word at [offset] of the type-specific tail, or null outside it. */
     fun word(offset: Int): Long? = wordFor(offset)?.takeIf { (_, shift) -> shift == 0 }?.first
 
+    /** A Rule whose endpoints share a row: the watch draws it flat. */
+    val isFlatRule: Boolean
+        get() = widgetType == WIDGET_BADGE && raw1E.toShort().toInt() == y && raw1C.toShort().toInt() != x
+
+    /** A Rule whose endpoints share a column: the watch draws it upright. */
+    val isUprightRule: Boolean
+        get() = widgetType == WIDGET_BADGE && raw1C.toShort().toInt() == x && raw1E.toShort().toInt() != y
+
     /** A Rule's stored line thickness. */
     val ruleThickness: Int?
         get() = if (widgetType == WIDGET_BADGE) {
@@ -862,11 +870,26 @@ object FaceRecordParser {
             val endY = record.raw1E.toShort().toInt()
             val width = abs(endX - record.x).coerceAtLeast(thickness)
             val height = abs(endY - record.y).coerceAtLeast(thickness)
+            // The watch centres a line's thickness on it — LVGL's `lv_line` draws a flat one
+            // over rows y - t/2 to y + (t-1)/2 — so a straight Rule's box starts half its
+            // thickness before the stored coordinate across the line. Taking the coordinate as
+            // the top let a 4 px line sit at y = 0 with half of it above the face, which
+            // boot-looped a watch (issue #20). A slanted line keeps its span's box.
+            val flat = endY == record.y && endX != record.x
+            val upright = endX == record.x && endY != record.y
             DrawnExtent(
                 width = width,
                 height = height,
-                offsetX = if (endX < record.x) -width else 0,
-                offsetY = if (endY < record.y) -height else 0,
+                offsetX = when {
+                    endX < record.x -> -width
+                    upright -> -(thickness / 2)
+                    else -> 0
+                },
+                offsetY = when {
+                    endY < record.y -> -height
+                    flat -> -(thickness / 2)
+                    else -> 0
+                },
             )
         } else {
             DrawnExtent(
@@ -1069,6 +1092,8 @@ object FaceRecordParser {
                 alignedToGlobalIndex = place.targetGlobalIndex,
                 drawOffsetX = drawOffsetX,
                 drawOffsetY = drawOffsetY,
+                mustStayOnFaceX = it.widgetType == WIDGET_BADGE && it.isUprightRule,
+                mustStayOnFaceY = it.widgetType == WIDGET_BADGE && (it.isFlatRule || it.isUprightRule),
                 category = WidgetCategory.forWidgetType(it.widgetType),
                 sourceLabel = sourceLabelOf(it),
                 followsReading = WidgetSchema.spec(it.widgetType).followsCommonSource,

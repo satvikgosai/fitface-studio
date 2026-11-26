@@ -159,6 +159,7 @@ import dev.fitface.studio.core.model.isCustomFaceNumber
 import dev.fitface.studio.core.model.mebibytes
 import dev.fitface.studio.core.model.nextWidgetSize
 import dev.fitface.studio.core.model.tinted
+import dev.fitface.studio.core.model.kilobytes
 import dev.fitface.studio.core.model.visualBounds
 import dev.fitface.studio.core.model.visualOffsetX
 import dev.fitface.studio.core.model.visualOffsetY
@@ -4180,6 +4181,29 @@ private fun InstallWorkspace(
                 },
             )
         }
+        // Sendable too, but a face that runs the watch out of memory can keep it restarting
+        // until it is reset, so this is said before sending, never after.
+        snapshot.heavyPictures.forEach { heavy ->
+            StatusBanner(
+                FitStatus.Warning,
+                stringResource(R.string.editor_install_heavy_pictures, variantLabel(heavy.variant), kilobytes(heavy.bytes)),
+                info = { InfoText(stringResource(R.string.editor_install_heavy_pictures_info)) },
+            )
+        }
+        // Sendable as well, but a flat line sticking out above a face kept a watch restarting,
+        // so each is named, with the way out, before sending.
+        snapshot.linesPastEdge.forEach { line ->
+            StatusBanner(
+                FitStatus.Warning,
+                when {
+                    line.upright -> stringResource(R.string.editor_install_line_upright, variantLabel(line.variant))
+                    line.reading != null ->
+                        stringResource(R.string.editor_install_line_flat, variantLabel(line.variant), line.reading.orEmpty())
+                    else -> stringResource(R.string.editor_install_line_flat_unnamed, variantLabel(line.variant))
+                },
+                info = { InfoText(stringResource(R.string.editor_install_line_info)) },
+            )
+        }
 
         if (valid) {
             WatchSection(
@@ -4778,7 +4802,7 @@ internal fun DirectWatchCanvas(
                                     extent = widget.visualBounds.width,
                                     canvasExtent = current.preview.width,
                                     drawOffset = widget.visualOffsetX,
-                                    keepVisible = offFaceKeepVisible(widget.visualBounds.width),
+                                    keepVisible = keepOnFace(widget, widget.visualBounds.width, horizontal = true),
                                 )
                                 val vertical = stepDragAxis(
                                     track = dragTrack.y,
@@ -4787,7 +4811,7 @@ internal fun DirectWatchCanvas(
                                     extent = widget.visualBounds.height,
                                     canvasExtent = current.preview.height,
                                     drawOffset = widget.visualOffsetY,
-                                    keepVisible = offFaceKeepVisible(widget.visualBounds.height),
+                                    keepVisible = keepOnFace(widget, widget.visualBounds.height, horizontal = false),
                                 )
                                 dragTrack = Offset(horizontal.track, vertical.track)
                                 draggingPosition = Offset(horizontal.position, vertical.position)
@@ -5981,7 +6005,7 @@ internal fun placeableRange(widget: WidgetGuide, panelExtent: Int, horizontal: B
     fun limit(proposed: Float) = constrainDragCoordinate(
         proposed, current, extent, panelExtent,
         drawOffset = if (horizontal) bounds.left else bounds.top,
-        keepVisible = offFaceKeepVisible(extent),
+        keepVisible = keepOnFace(widget, extent, horizontal),
     ).roundToInt()
     return limit(Float.NEGATIVE_INFINITY)..limit(Float.POSITIVE_INFINITY)
 }
@@ -6000,6 +6024,16 @@ internal fun offFaceKeepVisible(extent: Int): Int =
     minOf(extent, maxOf(OffFaceMinimumVisible, extent / 10)).coerceAtLeast(0)
 
 internal const val OffFaceMinimumVisible = 10
+
+/**
+ * How much of [widget] has to stay on the face along one axis: [offFaceKeepVisible] of its
+ * [extent], or all of it where the widget must not cross that axis's edges at all — a flat
+ * Rule's top and bottom, every edge of an upright one ([WidgetGuide.mustStayOnFaceY],
+ * [WidgetGuide.mustStayOnFaceX]). A flat line with its thickness above the face boot-looped a
+ * watch (issue #20); off the left or right it draws.
+ */
+internal fun keepOnFace(widget: WidgetGuide, extent: Int, horizontal: Boolean): Int =
+    if (if (horizontal) widget.mustStayOnFaceX else widget.mustStayOnFaceY) extent else offFaceKeepVisible(extent)
 
 /**
  * One axis of a drag: the finger's own running total, and the position to draw and commit.

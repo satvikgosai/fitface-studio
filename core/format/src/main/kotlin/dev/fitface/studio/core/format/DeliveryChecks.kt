@@ -1,5 +1,7 @@
 package dev.fitface.studio.core.format
 
+import dev.fitface.studio.core.model.HeavyPictures
+import dev.fitface.studio.core.model.LinePastEdge
 import dev.fitface.studio.core.model.WATCH_MAX_STYLES
 import java.nio.charset.StandardCharsets
 
@@ -16,8 +18,9 @@ import java.nio.charset.StandardCharsets
  *
  * Every check holds for all 99 catalogue containers and for every edit this app makes,
  * including the custom template and style deletion, so it refuses only input the app did not
- * produce. Empty styles are reported separately and do not refuse: removing every widget is
- * legal while editing, and whether the watch draws an empty style is still to be tested.
+ * produce. Three things are reported separately and do not refuse: empty styles (legal while
+ * editing; whether the watch draws one is still to be tested), straight Rules past the face
+ * ([RuleEdges]) and styles holding more pictures than [PictureMemory.WARN_BYTES].
  */
 object DeliveryChecks {
     const val CONTAINER_VERSION = 4L
@@ -34,6 +37,10 @@ object DeliveryChecks {
         val refusals: List<Refusal>,
         /** Styles, and the always-on display, that carry no widgets. */
         val emptyVariants: List<String>,
+        /** Straight Rules past the face ([RuleEdges]), one each. */
+        val linesPastEdge: List<LinePastEdge> = emptyList(),
+        /** Styles, and the always-on display, holding more than [PictureMemory.WARN_BYTES]. */
+        val heavyPictures: List<HeavyPictures> = emptyList(),
     ) {
         val canSend: Boolean get() = refusals.isEmpty()
     }
@@ -77,10 +84,23 @@ object DeliveryChecks {
             checkSetting(entry, faceId, styles.size, ::refuse)
         }
 
-        val empty = FaceResources.variantEntries(container).filter { entry ->
+        val variants = FaceResources.variantEntries(container)
+        val empty = variants.filter { entry ->
             runCatching { StyleHeader.parse(entry).widgetCount == 0 }.getOrDefault(false)
         }.map { it.basename }
-        return Report(refusals, empty)
+        val lines = variants.flatMap { entry ->
+            val crossings = runCatching { RuleEdges.crossings(entry) }.getOrDefault(emptyList())
+            if (crossings.isEmpty()) return@flatMap emptyList()
+            val readings = FaceRecordParser.widgetGuides(entry).associate { it.globalIndex to it.sourceLabel }
+            crossings.map { (record, crossing) ->
+                LinePastEdge(entry.basename, record.globalIndex, crossing == RuleEdges.Crossing.UPRIGHT, readings[record.globalIndex])
+            }
+        }
+        val heavy = variants.mapNotNull { entry ->
+            val bytes = runCatching { PictureMemory.residentBytes(entry) }.getOrDefault(0L)
+            HeavyPictures(entry.basename, bytes).takeIf { bytes > PictureMemory.WARN_BYTES }
+        }
+        return Report(refusals, empty, lines, heavy)
     }
 
     private fun checkSetting(

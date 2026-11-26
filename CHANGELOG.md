@@ -23,6 +23,19 @@ How to write this changelog
 - The initial release is one line.
 -->
 
+## Unreleased
+
+Fixed:
+
+- A line moved past the top or bottom of the face could make the watch restart. Lines now
+  stop at the edge, and **Install** warns about one that sticks out.
+- A detailed photo could make the watch restart when sent to the Photos face. Photos are now
+  sent smaller.
+
+Added:
+
+- **Install** warns when a style may have too many pictures for the watch to show.
+
 ## 0.3.1 (code `31`) — 2026-11-24
 
 Fixed:
