@@ -157,6 +157,10 @@
     <string name="editor_quick_clock_font">Clock\nfont</string>
     <string name="editor_quick_colour_facts">%1$s · %2$s</string>
     <string name="editor_quick_colour_unavailable">This widget\'s colour can\'t be changed.</string>
+    <!-- The Colour page for several widgets: what they share, and how many take a colour. -->
+    <string name="editor_quick_colour_set_unavailable">None of these can change colour.</string>
+    <string name="editor_quick_colour_set_mixed">Mixed colours</string>
+    <string name="editor_quick_colour_set_some">%1$d of %2$d take colour</string>
     <string name="editor_quick_colour_apply">Apply</string>
     <string name="editor_quick_colour_sliders">Hue, saturation and brightness</string>
     <string name="editor_quick_colour_sliders_close">Close colour sliders</string>
@@ -212,6 +216,10 @@
     <string name="editor_selection_clear">@string/ui_clear_selection</string>
     <string name="editor_selection_duplicate_a11y">Duplicate all %1$d</string>
     <string name="editor_selection_remove_a11y">Remove all %1$d</string>
+    <string name="editor_selection_smaller_a11y">Make all %1$d smaller</string>
+    <string name="editor_selection_larger_a11y">Make all %1$d larger</string>
+    <string name="editor_selection_rotate_left_a11y">Rotate all %1$d left 15°</string>
+    <string name="editor_selection_rotate_right_a11y">Rotate all %1$d right 15°</string>
     <string name="editor_remove_set_title">Delete %1$d widgets?</string>
     <plurals name="editor_remove_set_stock_all">
         <item quantity="one">%1$d is deleted with its artwork from every style that has it. Artwork another widget still draws stays.</item>
@@ -232,6 +240,9 @@
     <!-- Each widget is its own commit, so the ones before the refusal are done and saved. -->
     <string name="editor_selection_stopped_duplicate">Duplicated %1$d of %2$d, then stopped: %3$s</string>
     <string name="editor_selection_stopped_remove">Removed %1$d of %2$d, then stopped: %3$s</string>
+    <string name="editor_selection_stopped_resize">Resized %1$d of %2$d, then stopped: %3$s</string>
+    <string name="editor_selection_stopped_rotate">Rotated %1$d of %2$d, then stopped: %3$s</string>
+    <string name="editor_selection_stopped_colour">Recoloured %1$d of %2$d, then stopped: %3$s</string>
     <string name="editor_cancel">@string/ui_cancel</string>
     <string name="editor_label_background">BACKGROUND</string>
     <string name="editor_label_hidden">NO OUTLINE</string>

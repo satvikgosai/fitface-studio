@@ -85,15 +85,16 @@ internal enum class QuickPage { Colour, Main, Layers }
  *
  * Every page is at least as tall as [QuickPage.Main], so the face above does not move on a
  * swipe. The dots in the top corner are the tap and screen-reader route to the same pages,
- * because a control here must not need a gesture.
+ * because a control here must not need a gesture. A set of widgets has no Layers page: its
+ * order and adding work on one widget at a time.
  */
 @Composable
 internal fun QuickPanelPager(
     modifier: Modifier = Modifier,
+    pages: List<QuickPage> = QuickPage.entries,
     page: @Composable (QuickPage, active: Boolean) -> Unit,
 ) {
-    val pages = QuickPage.entries
-    val pagerState = rememberPagerState(initialPage = QuickPage.Main.ordinal) { pages.size }
+    val pagerState = rememberPagerState(initialPage = pages.indexOf(QuickPage.Main)) { pages.size }
     val scope = rememberCoroutineScope()
     var mainHeight by remember { mutableIntStateOf(0) }
     val minHeight = with(LocalDensity.current) { mainHeight.toDp() }
@@ -118,18 +119,18 @@ internal fun QuickPanelPager(
         Row(
             Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 8.dp),
         ) {
-            pages.forEach { target ->
-                val current = pagerState.currentPage == target.ordinal
+            pages.forEachIndexed { index, target ->
+                val current = pagerState.currentPage == index
                 val description = stringResource(
                     R.string.editor_quick_page_a11y,
                     stringResource(target.title),
-                    target.ordinal + 1,
+                    index + 1,
                     pages.size,
                 )
                 Box(
                     Modifier.size(QuickDotTargetWidth, QuickDotTargetHeight)
                         .selectable(selected = current, role = Role.Tab) {
-                            scope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                            scope.launch { pagerState.animateScrollToPage(index) }
                         }
                         .semantics { contentDescription = description },
                     contentAlignment = Alignment.Center,
@@ -181,27 +182,113 @@ internal fun QuickColourPage(
 ) {
     val current = widget.colorArgb
     val original = widget.originalColorArgb ?: current
+    QuickColourPanel(
+        key = widget.globalIndex,
+        title = title,
+        facts = when {
+            current == null -> stringResource(R.string.editor_quick_colour_unavailable)
+            scope == null -> colorHex(current)
+            else -> stringResource(R.string.editor_quick_colour_facts, colorHex(current), scope)
+        },
+        current = current,
+        seed = current,
+        original = original,
+        atOriginal = current != null && current == original,
+        enabled = current != null,
+        isWorking = isWorking,
+        active = active,
+        onColour = onColour,
+        inspectEnabled = !isWorking,
+        onInspect = onInspect,
+    )
+}
+
+/**
+ * The Colour page for a set: every member with a colour takes the choice, and Original colours
+ * returns each to its own. The facts say the colour they share, or that they differ, and how
+ * many of the set have a colour at all. `›` is disabled, as on the set's main page.
+ */
+@Composable
+internal fun QuickSetColourPage(
+    picks: List<WidgetGuide>,
+    title: String,
+    scope: String?,
+    isWorking: Boolean,
+    active: Boolean,
+    onColour: (Int?, Long) -> Unit,
+) {
+    val colourable = picks.filter { it.colorArgb != null }
+    val current = colourable.map { it.colorArgb }.distinct().singleOrNull()
+    val originals = colourable.map { it.originalColorArgb ?: it.colorArgb }.distinct()
+    val facts = when {
+        colourable.isEmpty() -> stringResource(R.string.editor_quick_colour_set_unavailable)
+        // The scope before the count: on a narrow line it is the count that is cut, not the
+        // styles a choice reaches.
+        else -> listOfNotNull(
+            current?.let(::colorHex) ?: stringResource(R.string.editor_quick_colour_set_mixed),
+            scope,
+            stringResource(R.string.editor_quick_colour_set_some, colourable.size, picks.size)
+                .takeIf { colourable.size < picks.size },
+        ).joinToString(" · ")
+    }
+    QuickColourPanel(
+        key = picks.map { it.globalIndex },
+        title = title,
+        facts = facts,
+        current = current,
+        seed = current ?: colourable.firstOrNull()?.colorArgb,
+        // A ring in the colour they shipped with when they share one.
+        original = originals.singleOrNull() ?: originals.firstOrNull(),
+        atOriginal = colourable.isNotEmpty() &&
+            colourable.all { it.colorArgb == (it.originalColorArgb ?: it.colorArgb) },
+        enabled = colourable.isNotEmpty(),
+        isWorking = isWorking,
+        active = active,
+        onColour = onColour,
+        inspectEnabled = false,
+        onInspect = {},
+    )
+}
+
+@Composable
+private fun QuickColourPanel(
+    /** What the page is for: a widget's index, or a set's. Choices are kept per key. */
+    key: Any,
+    title: String,
+    facts: String,
+    /** The colour every target has, or null when they differ or there is none. */
+    current: Int?,
+    /** What the field and the sliders start from. */
+    seed: Int?,
+    original: Int?,
+    atOriginal: Boolean,
+    enabled: Boolean,
+    isWorking: Boolean,
+    active: Boolean,
+    onColour: (Int?, Long) -> Unit,
+    inspectEnabled: Boolean,
+    onInspect: () -> Unit,
+) {
     // Not disabled while a save runs: a choice made then is queued, and typing never waits.
-    val enabled = current != null
-    val group = remember(widget.globalIndex, active) { EditGroups.next() }
+    val group = remember(key, active) { EditGroups.next() }
     // The colour on the way: what the field and the sliders show before it is saved.
-    var shown by remember(widget.globalIndex) { mutableStateOf(current) }
-    var hex by remember(widget.globalIndex) { mutableStateOf(current?.let(::colorHex).orEmpty()) }
-    var hsv by remember(widget.globalIndex) { mutableStateOf(hsvOf(current ?: White)) }
+    var shown by remember(key) { mutableStateOf(seed) }
+    var hex by remember(key) { mutableStateOf(seed?.let(::colorHex).orEmpty()) }
+    var hsv by remember(key) { mutableStateOf(hsvOf(seed ?: White)) }
     // Set by typing and cleared by any choice: an undo or a reset then shows in the field
     // even if it still has focus, and only a half-typed code is left alone.
-    var hexEdited by remember(widget.globalIndex) { mutableStateOf(false) }
+    var hexEdited by remember(key) { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     var dragging by remember { mutableStateOf(false) }
-    var slidersOpen by remember(widget.globalIndex) { mutableStateOf(false) }
+    var slidersOpen by remember(key) { mutableStateOf(false) }
     var pageSize by remember { mutableStateOf(IntSize.Zero) }
     // Follows the saved colour whenever nothing is being chosen: after a save lands, an undo,
     // or Edit widget. Not while a save runs, or a queued drag would flick back and forth.
-    LaunchedEffect(widget.globalIndex, current, isWorking) {
-        if (!isWorking && !dragging && current != null) {
-            shown = current
-            if (!hexEdited) hex = colorHex(current)
-            hsv = followHue(hsvOf(current), hsv)
+    LaunchedEffect(key, seed, isWorking) {
+        if (!isWorking && !dragging && seed != null) {
+            shown = seed
+            if (!hexEdited) hex = colorHex(seed)
+            hsv = followHue(hsvOf(seed), hsv)
         }
     }
     fun choose(colour: Int?) {
@@ -215,7 +302,8 @@ internal fun QuickColourPage(
         }
         onColour(colour, group)
     }
-    val typed = applicableHex(hex, current)
+    // A set whose colours differ takes any valid code; otherwise one that changes the colour.
+    val typed = if (current == null) parseColorHex(hex)?.takeIf { enabled } else applicableHex(hex, current)
     val slidersDescription = stringResource(R.string.editor_quick_colour_sliders)
     Column(
         Modifier.fillMaxWidth()
@@ -224,12 +312,8 @@ internal fun QuickColourPage(
     ) {
         TrayTitle(title)
         Text(
-            when {
-                current == null -> stringResource(R.string.editor_quick_colour_unavailable)
-                scope == null -> colorHex(current)
-                else -> stringResource(R.string.editor_quick_colour_facts, colorHex(current), scope)
-            },
-            color = if (current == null) MaterialTheme.fitText.secondary else MaterialTheme.colorScheme.primary,
+            facts,
+            color = if (!enabled) MaterialTheme.fitText.secondary else MaterialTheme.colorScheme.primary,
             style = FitFaceType.numeric,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -288,7 +372,6 @@ internal fun QuickColourPage(
             horizontalArrangement = Arrangement.spacedBy(TraySecondRowGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val atOriginal = current != null && current == original
             FitIconButton(
                 contentDescription = stringResource(R.string.editor_image_colour_original),
                 onClick = { if (!atOriginal) choose(null) },
@@ -327,11 +410,12 @@ internal fun QuickColourPage(
                 contentDescription = stringResource(R.string.editor_action_record_details),
                 onClick = onInspect,
                 modifier = Modifier.weight(1f),
-                enabled = !isWorking,
+                enabled = inspectEnabled,
             )
         }
     }
-    if (slidersOpen && current != null) {
+    val sliderColour = shown ?: seed
+    if (slidersOpen && enabled && sliderColour != null) {
         // Exactly over this page, at its size: the sliders replace the panel while they are
         // open and the face above stays in full view.
         Popup(
@@ -348,10 +432,10 @@ internal fun QuickColourPage(
                 // The page's own title, its colour where the dots were, and ✕ to close.
                 TrayTitle(title) {
                     Box(
-                        Modifier.size(14.dp).background(Color(shown ?: current), CircleShape)
+                        Modifier.size(14.dp).background(Color(sliderColour), CircleShape)
                             .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
                     )
-                    Text(colorHex(shown ?: current), color = MaterialTheme.colorScheme.primary, style = FitFaceType.numeric)
+                    Text(colorHex(sliderColour), color = MaterialTheme.colorScheme.primary, style = FitFaceType.numeric)
                     FitIconButton(
                         glyph = "✕",
                         contentDescription = stringResource(R.string.editor_quick_colour_sliders_close),

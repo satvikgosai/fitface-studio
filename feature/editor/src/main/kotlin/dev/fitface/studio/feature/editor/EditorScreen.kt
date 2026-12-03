@@ -311,6 +311,9 @@ fun EditorRoute(
             when (it.action) {
                 SelectionAction.DUPLICATE -> R.string.editor_selection_stopped_duplicate
                 SelectionAction.REMOVE -> R.string.editor_selection_stopped_remove
+                SelectionAction.RESIZE -> R.string.editor_selection_stopped_resize
+                SelectionAction.ROTATE -> R.string.editor_selection_stopped_rotate
+                SelectionAction.COLOUR -> R.string.editor_selection_stopped_colour
             },
             it.done, it.total, it.reason,
         )
@@ -344,6 +347,9 @@ fun EditorRoute(
             onDuplicate = viewModel::duplicateSelection,
             onRemove = viewModel::removeSelection,
             onBeginNudge = viewModel::beginNudge,
+            onResize = viewModel::resizeSelection,
+            onRotate = viewModel::rotateSelection,
+            onColour = viewModel::setSelectionColor,
         ),
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
@@ -1480,9 +1486,31 @@ private fun CanvasWorkspace(
                 }
             }
         }
+        val setActions: @Composable () -> Unit = {
+            // Layers is left out: its order and adding work on one widget at a time.
+            QuickPanelPager(pages = listOf(QuickPage.Colour, QuickPage.Main)) { page, active ->
+                when (page) {
+                    QuickPage.Main -> SelectionSetBar(picks, state, snapshot, selection)
+                    QuickPage.Colour -> QuickSetColourPage(
+                        picks = picks,
+                        title = stringResource(R.string.editor_selection_set_title, picks.size),
+                        scope = when {
+                            !snapshot.isAodSelected && snapshot.styleNames.size <= 1 -> null
+                            state.editsReachOtherStyles && !picks.all { it.addedKind != null } ->
+                                stringResource(R.string.editor_tray_scope_all)
+                            else -> stringResource(R.string.editor_tray_scope_one, snapshot.selectedVariantLabel())
+                        },
+                        isWorking = state.isWorking,
+                        active = active,
+                        onColour = selection.onColour,
+                    )
+                    QuickPage.Layers -> Unit
+                }
+            }
+        }
         val tray: @Composable () -> Unit = {
             when {
-                picks.isNotEmpty() -> SelectionSetBar(picks, state, snapshot, selection)
+                picks.isNotEmpty() -> setActions()
                 selected != null -> actions(selected)
             }
         }
@@ -2038,19 +2066,26 @@ internal class SelectionActions(
     val onRemove: () -> Unit,
     /** A nudge arrow was pressed, for a lone widget or a set: see [EditorViewModel.beginNudge]. */
     val onBeginNudge: () -> Unit = {},
+    /** Every member one rung larger (true) or smaller. */
+    val onResize: (Boolean) -> Unit = {},
+    /** Every member one step clockwise (true) or anticlockwise. */
+    val onRotate: (Boolean) -> Unit = {},
+    /** Every member with a colour to this one, or to its own original with null. */
+    val onColour: (Int?, Long) -> Unit = { _, _ -> },
 )
 
 /**
  * The tray for several widgets at once.
  *
  * The single tray's shape, row for row, so the face above does not change size when a set
- * starts: the same header line, the same four arrows, the same seven buttons. The ones a set
- * cannot do — resize, rotate, Edit widget — are there and disabled, the rule every
- * control on this tray follows, so the reader sees that a set cannot do them rather than
- * wondering where they went.
+ * starts: the same header line, the same four arrows, the same seven buttons. Edit widget is
+ * for one widget, so `›` is there and disabled, the rule every control on this tray follows,
+ * so the reader sees that a set cannot open it rather than wondering where it went.
  *
  * Every action is the single-widget one, run once per member: moves through the nudge
- * queue, duplicates and removals through the repository's own calls.
+ * queue, and the rest through the repository's own calls. Resize and rotate step each member
+ * that can take the step, about its own anchor, and leave the others; each is lit while any
+ * member can take it.
  */
 @Composable
 private fun SelectionSetBar(
@@ -2081,11 +2116,25 @@ private fun SelectionSetBar(
         ) {
             Box(Modifier.width(3.dp).height(24.dp).background(MaterialTheme.colorScheme.tertiary))
             Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.editor_selection_set_title, picks.size),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.editor_selection_set_title, picks.size),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                    )
+                    // Right after the count it clears. Beside the scope label it read as part
+                    // of that label, and alone at the line's end it floated.
+                    Text(
+                        stringResource(R.string.editor_selection_clear),
+                        modifier = Modifier.padding(start = 4.dp).clip(MaterialTheme.shapes.small)
+                            .clickable(enabled = enabled, onClick = selection.onClear)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    // The page dots sit over this corner.
+                    Spacer(Modifier.weight(1f).widthIn(min = QuickPageDotsReserve - 10.dp))
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         // In pick order, the numbers on the face: which widgets, not how big.
@@ -2100,14 +2149,6 @@ private fun SelectionSetBar(
                     TrayScopeLabel(state, snapshot, imported = picks.all { it.addedKind != null })
                 }
             }
-            Text(
-                stringResource(R.string.editor_selection_clear),
-                modifier = Modifier.clip(MaterialTheme.shapes.small)
-                    .clickable(enabled = enabled, onClick = selection.onClear)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = TrayFirstRowTop),
@@ -2130,23 +2171,37 @@ private fun SelectionSetBar(
             horizontalArrangement = Arrangement.spacedBy(TraySecondRowGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val one = picks.size == 1
             FitIconButton(
                 glyph = "−",
-                contentDescription = stringResource(R.string.editor_action_smaller_a11y),
-                onClick = {},
+                contentDescription = if (one) stringResource(R.string.editor_action_smaller_a11y)
+                    else stringResource(R.string.editor_selection_smaller_a11y, picks.size),
+                onClick = { selection.onResize(false) },
                 modifier = Modifier.weight(1f),
-                enabled = false,
+                enabled = enabled && picks.any { it.canResize && nextWidgetSize(it, grow = false) != null },
             )
             FitIconButton(
                 glyph = "+",
-                contentDescription = stringResource(R.string.editor_action_larger_a11y),
-                onClick = {},
+                contentDescription = if (one) stringResource(R.string.editor_action_larger_a11y)
+                    else stringResource(R.string.editor_selection_larger_a11y, picks.size),
+                onClick = { selection.onResize(true) },
                 modifier = Modifier.weight(1f),
-                enabled = false,
+                enabled = enabled && picks.any { it.canResize && nextWidgetSize(it, grow = true) != null },
             )
-            // Each member turns about its own centre, which is not turning the set.
-            RotationStepButton(null, clockwise = false, enabled = false, onRotate = {}, Modifier.weight(1f))
-            RotationStepButton(null, clockwise = true, enabled = false, onRotate = {}, Modifier.weight(1f))
+            // Each member turns about its own pivot, as its own button would turn it.
+            listOf(false, true).forEach { clockwise ->
+                RotationStepGlyph(
+                    clockwise = clockwise,
+                    contentDescription = when {
+                        one -> stringResource(if (clockwise) R.string.editor_rotation_right else R.string.editor_rotation_left)
+                        clockwise -> stringResource(R.string.editor_selection_rotate_right_a11y, picks.size)
+                        else -> stringResource(R.string.editor_selection_rotate_left_a11y, picks.size)
+                    },
+                    enabled = enabled && picks.any { nextWidgetRotation(it, clockwise) != null },
+                    onClick = { selection.onRotate(clockwise) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
             FitIconButton(
                 glyph = "⧉",
                 contentDescription = if (picks.size == 1) stringResource(R.string.editor_duplicate)

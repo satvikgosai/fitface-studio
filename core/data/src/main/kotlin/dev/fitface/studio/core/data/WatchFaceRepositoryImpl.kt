@@ -2274,7 +2274,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
     }
 
     override suspend fun rotateWidget(styleName: String, globalIndex: Int, sequenceId: Int,
-        x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean): EditorSnapshot =
+        x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot =
         withContext(Dispatchers.Default) {
             mutex.withLock {
                 val current = requireSession()
@@ -2283,7 +2283,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
                     .singleOrNull { it.globalIndex == globalIndex }
                 if (guide?.rotationKind == WidgetRotationKind.ARTWORK) {
                     return@withLock turnArtwork(current, styleName, guide.copy(sequenceId = sequenceId, x = x, y = y),
-                        targetIndices, angleTenths, applyToAllStyles)
+                        targetIndices, angleTenths, applyToAllStyles, group)
                 }
                 val targets = targetIndices.keys.toList()
                 // A Rule turns at its current resize rung, measured from its pristine line.
@@ -2291,7 +2291,8 @@ class WatchFaceRepositoryImpl @Inject constructor(
                     sequenceId, x, y, angleTenths, targetIndices, pristine = current.originalContainer,
                     pristineWidgets = current.pristineWidgets(targets, styleName, globalIndex))
                 commit(current, edit.container, EditAuditSummary(edit.changedPayloadBytes,
-                    edit.changedStyles, operation = "Widget rotated " + editScope(styleName, applyToAllStyles)), styleName, kind = EditKind.ROTATE)
+                    edit.changedStyles, operation = "Widget rotated " + editScope(styleName, applyToAllStyles)), styleName,
+                    kind = EditKind.ROTATE, group = group)
             }
         }
 
@@ -2302,7 +2303,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
      * carries the caller's stored identity, so a stale selection is refused like any edit.
      */
     private suspend fun turnArtwork(current: Session, styleName: String, guide: WidgetGuide,
-        targetIndices: Map<String, Int>, angleTenths: Int, applyToAllStyles: Boolean): EditorSnapshot {
+        targetIndices: Map<String, Int>, angleTenths: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
         val keys = targetIndices.mapValues { (variant, index) -> current.artworkKey(variant, index) }
         if (keys[styleName] == null) {
             throw WatchFaceException("This picture's original artwork is unknown, so it cannot be turned safely.")
@@ -2328,7 +2329,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
         }
         return commit(current, edit.container,
             edit.audit("Widget artwork turned " + editScope(styleName, applyToAllStyles)), styleName,
-            lineage = lineage, kind = EditKind.ROTATE)
+            lineage = lineage, kind = EditKind.ROTATE, group = group)
     }
 
     override suspend fun resizeWidget(
@@ -2341,6 +2342,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
         width: Int,
         height: Int,
         applyToAllStyles: Boolean,
+        group: Long?,
     ): EditorSnapshot = withContext(Dispatchers.Default) {
         mutex.withLock {
             val current = requireSession()
@@ -2376,6 +2378,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
                 edit.audit("Widget resized " + editScope(styleName, applyToAllStyles)),
                 styleName,
                 kind = EditKind.RESIZE,
+                group = group,
             )
         }
     }

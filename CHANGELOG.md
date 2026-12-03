@@ -52,6 +52,8 @@ Added:
   before you download it.
 - The menu says **Update available** when a new version is out, with a red dot until you
   have looked at it. The app checks once a day.
+- Several selected widgets can now be made larger or smaller, rotated and recoloured
+  together. Swipe right under the selection for **Colour**.
 
 ## 0.3.1 (code `31`) — 2026-11-24
 

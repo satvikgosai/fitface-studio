@@ -448,6 +448,114 @@ class EditorSelectionSetTest {
         assertEquals(1, repository.groups.take(2).toSet().size)
     }
 
+    // -- resizing, turning and recolouring a set -----------------------------------
+
+    private fun resizable(index: Int, y: Int) = widget(index, 20, y).copy(
+        resizeKind = dev.fitface.studio.core.model.WidgetResizeKind.RASTER,
+    )
+
+    @Test fun aSetGrowsEveryMemberThatCanOneRungAsOneUndoStep() {
+        val (vm, repository) = opened(listOf(resizable(1, 20), widget(2, 20, 120), resizable(3, 220)))
+        vm.beginSelection(1); vm.toggleInSelection(2); vm.toggleInSelection(3)
+        vm.resizeSelection(grow = true)
+        settle()
+        // The one that cannot be resized is left alone; the others each take their own rung.
+        assertEquals(listOf(1, 3), repository.resized.map { it.first })
+        val rung = assertNotNullAndGet(dev.fitface.studio.core.model.nextWidgetSize(resizable(1, 20), grow = true))
+        assertEquals(rung.width to rung.height, repository.resized.first().second to repository.resized.first().third)
+        assertEquals(1, repository.groups.toSet().size)
+        assertEquals(listOf(1, 2, 3), vm.state.value.multiSelection)
+        assertFalse(vm.state.value.isWorking)
+    }
+
+    @Test fun aMemberResizedWithASiblingThatSharesItsArtworkIsNotSteppedTwice() {
+        val (vm, repository) = opened(listOf(resizable(1, 20), resizable(2, 120)))
+        repository.sharedArtwork = setOf(1, 2)
+        vm.beginSelection(1); vm.toggleInSelection(2)
+        vm.resizeSelection(grow = true)
+        settle()
+        assertEquals(listOf(1), repository.resized.map { it.first })
+        assertNull(vm.state.value.selectionStopped)
+    }
+
+    @Test fun aSetTurnsEachMemberThatCanOneStep() {
+        val text = dev.fitface.studio.core.model.WidgetRotationKind.TEXT
+        val (vm, repository) = opened(listOf(
+            widget(1, 20, 20).copy(type = 13, rotationTenths = 0, rotationKind = text),
+            widget(2, 20, 120),
+            widget(3, 20, 220).copy(type = 13, rotationTenths = 300, rotationKind = text),
+        ))
+        vm.beginSelection(1); vm.toggleInSelection(2); vm.toggleInSelection(3)
+        vm.rotateSelection(clockwise = true)
+        settle()
+        assertEquals(listOf(1, 3), repository.rotated)
+        assertEquals(listOf(150, 450), repository.rotations)
+        assertEquals(1, repository.groups.toSet().size)
+    }
+
+    @Test fun aSetTakesAColourAndOriginalColoursReturnsEachToItsOwn() {
+        val (vm, repository) = opened(listOf(
+            widget(1, 20, 20).copy(colorArgb = Red, originalColorArgb = Red),
+            widget(2, 20, 120),
+            widget(3, 20, 220).copy(colorArgb = Blue, originalColorArgb = Blue),
+        ))
+        vm.beginSelection(1); vm.toggleInSelection(2); vm.toggleInSelection(3)
+        vm.setSelectionColor(Blue, group = 7)
+        settle()
+        // #3 is blue already and #2 has no colour: only #1 changes.
+        assertEquals(listOf(1 to Blue), repository.recoloured)
+        assertEquals(listOf<Long?>(7), repository.groups)
+        vm.setSelectionColor(null, group = 7)
+        settle()
+        assertEquals(listOf(1 to Blue, 1 to null), repository.recoloured)
+        assertEquals(Red, vm.state.value.snapshot?.widgets?.first { it.globalIndex == 1 }?.colorArgb)
+        // A colour that is not opaque is refused before anything is sent.
+        vm.setSelectionColor(0x00FF0000, group = 7)
+        settle()
+        assertEquals(2, repository.recoloured.size)
+    }
+
+    @Test fun aSetColourChosenDuringASaveIsSavedAfterIt() {
+        val (vm, repository) = opened(listOf(
+            widget(1, 20, 20).copy(colorArgb = Red), widget(2, 20, 120).copy(colorArgb = Red),
+        ))
+        vm.beginSelection(1); vm.toggleInSelection(2)
+        repository.parkedDuplicate = CompletableDeferred()
+        vm.duplicateSelection()
+        settle()
+        assertTrue(vm.state.value.isWorking)
+        vm.setSelectionColor(Blue, group = 9)
+        repository.parkedDuplicate!!.complete(Unit)
+        settle()
+        // The copies are picked after a duplicate, so the queued colour is for a set that is
+        // no longer picked and is dropped rather than painted on the copies.
+        assertTrue(repository.recoloured.isEmpty())
+
+        vm.clearSelection(); vm.beginSelection(1); vm.toggleInSelection(2)
+        repository.parkedDuplicate = null
+        repository.gate = CompletableDeferred()
+        vm.setSelectionColor(Blue, group = 9)
+        settle()
+        vm.setSelectionColor(Green, group = 9)
+        repository.gate!!.complete(Unit)
+        settle()
+        assertEquals(listOf(1 to Blue, 2 to Blue, 1 to Green, 2 to Green), repository.recoloured)
+        assertEquals(setOf<Long?>(9), repository.groups.drop(2).toSet())
+    }
+
+    @Test fun aSetResizeThatStopsSaysHowFar() {
+        val (vm, repository) = opened(listOf(resizable(1, 20), resizable(2, 120), resizable(3, 220)))
+        vm.beginSelection(1); vm.toggleInSelection(2); vm.toggleInSelection(3)
+        repository.failOnCall = 2
+        vm.resizeSelection(grow = false)
+        settle()
+        val stop = assertNotNullAndGet(vm.state.value.selectionStopped)
+        assertEquals(SelectionAction.RESIZE, stop.action)
+        assertEquals(1, stop.done)
+        assertEquals(3, stop.total)
+        assertEquals(listOf(1, 2, 3), vm.state.value.multiSelection)
+    }
+
     @Test fun theLayerStackIsCutAtEveryMovingMemberInRecordOrder() {
         fun layer(index: Int) = WidgetImageLayer(index, PreviewFrame(1, 1, intArrayOf(0)))
         val layers = (1..6).map(::layer)
@@ -537,9 +645,51 @@ class EditorSelectionSetTest {
             return current
         }
         val rotations = mutableListOf<Int>()
+        val rotated = mutableListOf<Int>()
+        val resized = mutableListOf<Triple<Int, Int, Int>>()
+        val recoloured = mutableListOf<Pair<Int, Int?>>()
+        /** When set, every recolour waits for it: a save still running. */
+        var gate: CompletableDeferred<Unit>? = null
+        /** Widgets that share artwork: resizing one resizes the others, as a container does. */
+        var sharedArtwork: Set<Int> = emptySet()
+        override suspend fun resizeWidget(styleName: String, globalIndex: Int, widgetType: Int, sequenceId: Int,
+            x: Int, y: Int, width: Int, height: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
+            identify(globalIndex, sequenceId)
+            resized += Triple(globalIndex, width, height)
+            groups += group
+            val together = if (globalIndex in sharedArtwork) sharedArtwork else setOf(globalIndex)
+            current = current.copy(widgets = current.widgets.map {
+                if (it.globalIndex in together) it.copy(width = width, height = height) else it
+            }, isDirty = true)
+            return current
+        }
+        override suspend fun recolorWidget(styleName: String, globalIndex: Int, widgetType: Int, sequenceId: Int,
+            x: Int, y: Int, colorArgb: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
+            identify(globalIndex, sequenceId)
+            gate?.await()
+            recoloured += globalIndex to colorArgb
+            groups += group
+            current = current.copy(widgets = current.widgets.map {
+                if (it.globalIndex == globalIndex) it.copy(colorArgb = colorArgb) else it
+            }, isDirty = true)
+            return current
+        }
+        override suspend fun resetWidgetColor(styleName: String, globalIndex: Int, widgetType: Int, sequenceId: Int,
+            x: Int, y: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
+            identify(globalIndex, sequenceId)
+            recoloured += globalIndex to null
+            groups += group
+            current = current.copy(widgets = current.widgets.map {
+                if (it.globalIndex == globalIndex) it.copy(colorArgb = it.originalColorArgb) else it
+            }, isDirty = true)
+            return current
+        }
         override suspend fun rotateWidget(styleName: String, globalIndex: Int, sequenceId: Int,
-            x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean): EditorSnapshot {
+            x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
+            identify(globalIndex, sequenceId)
             rotations += angleTenths
+            rotated += globalIndex
+            groups += group
             current = current.copy(widgets = current.widgets.map {
                 if (it.globalIndex == globalIndex) it.copy(rotationTenths = angleTenths) else it
             }, isDirty = true)
@@ -615,5 +765,8 @@ class EditorSelectionSetTest {
     private companion object {
         const val PanelWidth = 256
         const val PanelHeight = 402
+        const val Red = 0xFFFF0000.toInt()
+        const val Green = 0xFF00FF00.toInt()
+        const val Blue = 0xFF0000FF.toInt()
     }
 }

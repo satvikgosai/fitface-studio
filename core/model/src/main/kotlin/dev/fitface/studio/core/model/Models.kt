@@ -1611,7 +1611,9 @@ interface WatchFaceRepository {
         x: Int, y: Int, destination: Int): EditorSnapshot = throw UnsupportedOperationException("Widget arrangement is unavailable")
 
     suspend fun rotateWidget(styleName: String, globalIndex: Int, sequenceId: Int,
-        x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean): EditorSnapshot =
+        x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean,
+        /** Edits sharing a group in a row are one undo step: a set turned together. */
+        group: Long? = null): EditorSnapshot =
         throw UnsupportedOperationException("Widget rotation is unavailable")
 
     suspend fun resizeBackground(width: Int, height: Int): EditorSnapshot
@@ -1635,6 +1637,8 @@ interface WatchFaceRepository {
         width: Int,
         height: Int,
         applyToAllStyles: Boolean,
+        /** Edits sharing a group in a row are one undo step: a set resized together. */
+        group: Long? = null,
     ): EditorSnapshot
 
     /**
