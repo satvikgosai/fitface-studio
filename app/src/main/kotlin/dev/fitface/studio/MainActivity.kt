@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -15,8 +16,12 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.fitface.studio.core.ui.FitFaceTheme
+import dev.fitface.studio.core.ui.LocalUpdateMark
+import dev.fitface.studio.core.ui.UpdateMark
 import dev.fitface.studio.feature.editor.EditorRoute
 import dev.fitface.studio.feature.editor.PhotoAlbumRoute
 import dev.fitface.studio.feature.library.LibraryRoute
@@ -57,46 +62,55 @@ class MainActivity : ComponentActivity() {
                 // survive process death, and the download it is watching lives in a
                 // process-wide singleton either way.
                 var menuRequest by remember { mutableStateOf<AppMenuRequest?>(null) }
+                val appMenu: AppMenuViewModel = hiltViewModel()
+                val updateNotice by appMenu.updateNotice.collectAsStateWithLifecycle()
                 AppMenuDialogs(
                     request = menuRequest,
                     onDismiss = { menuRequest = null },
+                    onShowWhatsNew = { menuRequest = AppMenuRequest.WhatsNew },
+                    viewModel = appMenu,
                 )
-                NavDisplay(
-                    backStack = backStack,
-                    onBack = { popSafely(1) },
-                    entryDecorators = listOf(
-                        rememberSaveableStateHolderNavEntryDecorator(),
-                        rememberViewModelStoreNavEntryDecorator(),
-                    ),
-                    entryProvider = entryProvider {
-                        entry<LibraryDestination> {
-                            LibraryRoute(
-                                returns = libraryReturns,
-                                onOpenEditor = { projectId ->
-                                    backStack.add(EditorDestination(projectId))
-                                },
-                                onOpenPhotos = { backStack.add(PhotosDestination) },
-                                onAbout = { menuRequest = AppMenuRequest.About },
-                                onCheckForUpdate = { menuRequest = AppMenuRequest.Update },
-                            )
-                        }
-                        entry<EditorDestination> { destination ->
-                            EditorRoute(
-                                projectId = destination.projectId,
-                                onBack = { popSafely(1) },
-                                onAbout = { menuRequest = AppMenuRequest.About },
-                                onCheckForUpdate = { menuRequest = AppMenuRequest.Update },
-                            )
-                        }
-                        entry<PhotosDestination> {
-                            PhotoAlbumRoute(
-                                onBack = { popSafely(1) },
-                                onAbout = { menuRequest = AppMenuRequest.About },
-                                onCheckForUpdate = { menuRequest = AppMenuRequest.Update },
-                            )
-                        }
-                    },
-                )
+                // Every screen's menu reads this, rather than each screen passing it along.
+                CompositionLocalProvider(
+                    LocalUpdateMark provides UpdateMark(available = updateNotice != null, new = updateNotice?.seen == false),
+                ) {
+                    NavDisplay(
+                        backStack = backStack,
+                        onBack = { popSafely(1) },
+                        entryDecorators = listOf(
+                            rememberSaveableStateHolderNavEntryDecorator(),
+                            rememberViewModelStoreNavEntryDecorator(),
+                        ),
+                        entryProvider = entryProvider {
+                            entry<LibraryDestination> {
+                                LibraryRoute(
+                                    returns = libraryReturns,
+                                    onOpenEditor = { projectId ->
+                                        backStack.add(EditorDestination(projectId))
+                                    },
+                                    onOpenPhotos = { backStack.add(PhotosDestination) },
+                                    onAbout = { menuRequest = AppMenuRequest.About },
+                                    onCheckForUpdate = { menuRequest = AppMenuRequest.Update },
+                                )
+                            }
+                            entry<EditorDestination> { destination ->
+                                EditorRoute(
+                                    projectId = destination.projectId,
+                                    onBack = { popSafely(1) },
+                                    onAbout = { menuRequest = AppMenuRequest.About },
+                                    onCheckForUpdate = { menuRequest = AppMenuRequest.Update },
+                                )
+                            }
+                            entry<PhotosDestination> {
+                                PhotoAlbumRoute(
+                                    onBack = { popSafely(1) },
+                                    onAbout = { menuRequest = AppMenuRequest.About },
+                                    onCheckForUpdate = { menuRequest = AppMenuRequest.Update },
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }

@@ -9,20 +9,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.fitface.studio.core.data.AppUpdater
+import dev.fitface.studio.core.data.WhatsNewRepository
 import dev.fitface.studio.core.model.AppUpdateState
+import dev.fitface.studio.core.model.PublishedNotes
 import dev.fitface.studio.core.model.UpdateBlocker
 import dev.fitface.studio.core.ui.AboutDialog
+import dev.fitface.studio.core.ui.NotesGroup
+import dev.fitface.studio.core.ui.NotesSection
 import dev.fitface.studio.core.ui.UpdateDialog
 import dev.fitface.studio.core.ui.UpdateDialogState
 import dev.fitface.studio.core.ui.UpdatePhase
+import dev.fitface.studio.core.ui.WhatsNewDialog
 import javax.inject.Inject
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** Which of the app menu's two dialogs is open, if either. */
-enum class AppMenuRequest { About, Update }
+/** Which of the app menu's dialogs is open, if any. [WhatsNew] is reached from About. */
+enum class AppMenuRequest { About, Update, WhatsNew }
 
 /**
  * The app menu's own state, above the navigation.
@@ -39,8 +53,40 @@ enum class AppMenuRequest { About, Update }
 @HiltViewModel
 class AppMenuViewModel @Inject constructor(
     private val updater: AppUpdater,
+    private val whatsNew: WhatsNewRepository,
 ) : ViewModel() {
     val state = updater.state
+
+    private val startupDismissed = MutableStateFlow(false)
+
+    /**
+     * "What's new" to show once, after an update, as soon as the version's notes are cached:
+     * on this launch if the check that fetches them finishes, else on a later one.
+     */
+    val notesAtStartup: StateFlow<PublishedNotes?> =
+        combine(whatsNew.atStartup, startupDismissed) { notes, dismissed -> notes.takeUnless { dismissed } }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** This version's notes, for About's **What's new**; null until fetched. */
+    val notes: StateFlow<PublishedNotes?> = whatsNew.notes.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** A newer published version, from the daily check or the dialog's own. */
+    val updateNotice = updater.notice
+
+    init {
+        // Once per activity, not per screen: this view model lives above the navigation.
+        viewModelScope.launch { whatsNew.settle() }
+        updater.checkDaily()
+    }
+
+    /**
+     * Closes the start-up notes and records the version as shown. Recorded on dismissal,
+     * not when decided, so a process that dies before they are seen shows them again.
+     */
+    fun dismissStartupNotes() {
+        startupDismissed.value = true
+        viewModelScope.launch { withContext(NonCancellable) { whatsNew.markShown() } }
+    }
 
     /** The system installer's own confirmation screen, which only an Activity may launch. */
     val confirmations: Flow<Intent> = updater.confirmations
@@ -72,15 +118,18 @@ class AppMenuViewModel @Inject constructor(
  *
  * The update check fires when the dialog opens rather than from the menu tap, so the
  * spinner and the request start together and reopening the dialog after a failure retries
- * on its own.
+ * on its own. Reopening it after a finished download goes straight to Install.
  */
 @Composable
 fun AppMenuDialogs(
     request: AppMenuRequest?,
     onDismiss: () -> Unit,
+    onShowWhatsNew: () -> Unit,
     viewModel: AppMenuViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val notesAtStartup by viewModel.notesAtStartup.collectAsStateWithLifecycle()
+    val notes by viewModel.notes.collectAsStateWithLifecycle()
 
     // Both launched from a composable rather than from the updater: starting an Activity
     // from a background context is what recent Android versions drop on the floor, and the
@@ -97,11 +146,19 @@ fun AppMenuDialogs(
     }
 
     when (request) {
-        null -> Unit
+        // One dialog at a time: the start-up notes wait while a menu dialog is open.
+        null -> notesAtStartup?.let { WhatsNewDialog(it.toSection(), onDismiss = viewModel::dismissStartupNotes) }
         AppMenuRequest.About -> AboutDialog(
             version = viewModel.installedVersion,
             onDismiss = onDismiss,
+            onWhatsNew = onShowWhatsNew.takeIf { notes != null },
         )
+        AppMenuRequest.WhatsNew -> when (val current = notes) {
+            // Reached only from About's button, which shows only with notes; close rather than
+            // leave an invisible request open if they went in between.
+            null -> LaunchedEffect(Unit) { onDismiss() }
+            else -> WhatsNewDialog(current.toSection(), onDismiss = onDismiss)
+        }
         AppMenuRequest.Update -> {
             LaunchedEffect(Unit) { viewModel.check() }
             UpdateDialog(
@@ -150,6 +207,7 @@ private fun AppUpdateState.toDialogState(
         downloadBytes = release.assetBytes,
         message = permissionMessage(canOfferPermission).takeIf { installBlockedUpFront },
         offerPermission = installBlockedUpFront && canOfferPermission,
+        notes = release.notes.toGroups(),
     )
 
     is AppUpdateState.Downloading -> UpdateDialogState(
@@ -165,6 +223,7 @@ private fun AppUpdateState.toDialogState(
         installedVersion = installedFallback,
         availableVersion = release.version.raw,
         downloadBytes = release.assetBytes,
+        notes = release.notes.toGroups(),
     )
 
     is AppUpdateState.Installing -> UpdateDialogState(
@@ -209,3 +268,8 @@ private fun permissionMessage(canOfferPermission: Boolean): String = stringResou
         R.string.app_update_no_settings
     },
 )
+
+/** Release notes as `:core:ui` draws them. */
+private fun PublishedNotes?.toGroups(): List<NotesGroup> = this?.groups.orEmpty().map { NotesGroup(it.label, it.items) }
+
+private fun PublishedNotes.toSection(): NotesSection = NotesSection(version.raw, date, toGroups())

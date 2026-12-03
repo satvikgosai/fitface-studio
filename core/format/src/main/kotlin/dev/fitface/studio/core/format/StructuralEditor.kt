@@ -1527,10 +1527,8 @@ object StructuralEditor {
             rasterWidth = width
             rasterHeight = height
         } else {
-            val box = (if (boxFrame) pristineTarget else target)
-                ?: throw Fit3FormatException(
-                    "${entry.basename}: widget ${target.ordinal} has no record to resize",
-                )
+            // `boxFrame` already requires the pristine record, so neither branch can be null.
+            val box = if (boxFrame) pristineTarget else target
             shippedWidth = box.storedWidth?.takeIf { it > 0 }
                 ?: throw Fit3FormatException(
                     "${entry.basename}: widget ${target.ordinal} stores no box to resize",

@@ -20,3 +20,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.junit)
 }
+
+tasks.withType<Test>().configureEach {
+    // ChangelogFormatTest reads the real file; declared as an input so editing it reruns the test.
+    val changelog = rootProject.file("CHANGELOG.md")
+    inputs.file(changelog).withPropertyName("changelog").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("fit3.changelog", changelog.absolutePath)
+}

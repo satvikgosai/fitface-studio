@@ -80,6 +80,13 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+
+    // Lint the library modules too, from this one task. Without it `:app:lintDebug` saw
+    // only this module, and a call that needs a newer Android than minSdk (a List's
+    // removeFirst(), for one) shipped from :core:data.
+    lint {
+        checkDependencies = true
+    }
 }
 
 dependencies {

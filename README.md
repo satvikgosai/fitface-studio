@@ -1,4 +1,4 @@
-# FitFace Studio
+# <img src="app/store-assets/icon-512.svg" alt="FitFace Studio logo" width="23"> FitFace Studio
 
 [![APK downloads](https://img.shields.io/github/downloads/satvikgosai/fitface-studio/total?label=APK%20downloads)](https://github.com/satvikgosai/fitface-studio/releases)
 

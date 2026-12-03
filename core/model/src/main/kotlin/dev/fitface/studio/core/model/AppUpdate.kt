@@ -62,7 +62,23 @@ data class AppRelease(
     val assetName: String,
     val assetUrl: String,
     val assetBytes: Long,
+    /**
+     * What this release changes, from its published notes ([Changelog.releaseNotes]). Null
+     * when it carries none: a release page without the `---` line.
+     */
+    val notes: PublishedNotes? = null,
 )
+
+/**
+ * One release's notes as published on its release page: the text above the `---` the release
+ * workflow writes, which is that version's `CHANGELOG.md` section. Kept as text, so it can be
+ * cached as it came and read with the same parser every time.
+ *
+ * @param date the day it was published, `yyyy-mm-dd`, when the feed says.
+ */
+data class PublishedNotes(val version: AppVersion, val date: String?, val text: String) {
+    val groups: List<ChangelogGroup> get() = Changelog.parseBody(text)
+}
 
 /**
  * Why an update that downloaded cleanly still will not be installed.
@@ -145,4 +161,39 @@ sealed interface AppUpdateState {
      */
     val isBusy: Boolean
         get() = this is Checking || this is Downloading || this is Installing
+}
+
+/**
+ * A newer release known to be published, for the app menu. Its update entry reads **Update
+ * available** for as long as there is one, until it is installed; a red dot marks it as new
+ * until the update dialog has offered it ([seen]).
+ */
+data class UpdateNotice(val version: AppVersion, val seen: Boolean)
+
+/**
+ * The once-a-day check behind [UpdateNotice]. Opening the app checks the release feed when
+ * the last successful check is a day old; otherwise it reuses what that check found. (It also
+ * checks straight away after an update, for the new version's notes; see `AppUpdater`.)
+ */
+object UpdateSchedule {
+
+    const val IntervalMillis: Long = 24 * 60 * 60 * 1000L
+
+    /**
+     * Whether to fetch the feed now. A clock set back past the last check counts as due, so
+     * a wrong date cannot stop the checks for as long as it takes to catch up.
+     */
+    fun isDue(lastCheckMillis: Long?, nowMillis: Long): Boolean =
+        lastCheckMillis == null || nowMillis < lastCheckMillis || nowMillis - lastCheckMillis >= IntervalMillis
+
+    /**
+     * The notice for [newest], or null when there is nothing newer than [installed] — which
+     * is how an installed update clears it.
+     *
+     * @param seen the newest version the update dialog has offered.
+     */
+    fun notice(newest: AppVersion?, installed: AppVersion?, seen: AppVersion?): UpdateNotice? {
+        if (newest == null || installed == null || newest <= installed) return null
+        return UpdateNotice(newest, seen = seen != null && seen >= newest)
+    }
 }

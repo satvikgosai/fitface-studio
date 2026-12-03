@@ -3593,7 +3593,7 @@ class WatchFaceRepositoryImpl @Inject constructor(
         fun recordHistory(entry: String) {
             editHistoryTotal++
             editHistory += entry
-            while (editHistory.size > MaxEditHistory) editHistory.removeFirst()
+            while (editHistory.size > MaxEditHistory) editHistory.removeAt(0)
         }
 
         /**

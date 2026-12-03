@@ -1,5 +1,8 @@
 package dev.fitface.studio.core.data
 
+import dev.fitface.studio.core.model.AppVersion
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,10 +16,10 @@ import org.junit.Test
  * `satvikgosai/fitface-studio`, keeping the fields the parser reads and one or two it
  * ignores so `ignoreUnknownKeys` stays exercised.
  *
- * The first test is the one that matters: **every release this project publishes is a
- * prerelease**, because the workflow passes `--prerelease`. A parser that filtered those
- * out — which is what `/releases/latest` does, and why that endpoint 404s here — would
- * report that the app has no releases at all.
+ * The first tests are the ones that matter: **releases up to 0.3.1 were published as
+ * prereleases**, and v0.1.0 still is one, while later tags publish as full releases. A
+ * parser that filtered prereleases out — which is what `/releases/latest` does — would
+ * have reported that the app had no releases at all, and would still lose old notes.
  */
 class GitHubReleaseFeedTest {
 
@@ -25,15 +28,26 @@ class GitHubReleaseFeedTest {
         draft: Boolean = false,
         prerelease: Boolean = true,
         assets: String = asset("fitface-studio-${tag.removePrefix("v")}-debug.apk"),
+        body: String? = null,
+        publishedAt: String? = null,
     ) = """
         {
           "tag_name": "$tag",
           "draft": $draft,
           "prerelease": $prerelease,
           "created_at": "2026-08-18T14:28:01Z",
+          ${body?.let { "\"body\": ${Json.encodeToString(JsonPrimitive(it))}," } ?: ""}
+          ${publishedAt?.let { "\"published_at\": \"$it\"," } ?: ""}
           "assets": [$assets]
         }
     """.trimIndent()
+
+    /** A body as `release.yml` writes it: the changelog section, `---`, then its own lines. */
+    private fun notesBody(vararg fixes: String) =
+        "\nFixed:\n\n" + fixes.joinToString("\n") { "- $it" } +
+            "\n\n---\n\nA **debug** build. Signed with this project's debug key.\n\nSHA-256 of `x`: `y`\n"
+
+    private fun version(text: String) = requireNotNull(AppVersion.parse(text))
 
     private fun asset(
         name: String,
@@ -59,6 +73,21 @@ class GitHubReleaseFeedTest {
         assertEquals("v0.1.1", newest?.tag)
         assertEquals("fitface-studio-0.1.1-debug.apk", newest?.assetName)
         assertEquals(37_922_450L, newest?.assetBytes)
+    }
+
+    @Test
+    fun fullReleasesAndPrereleasesAreReadAlike() {
+        val releases = GitHubReleaseFeed.parse(
+            feed(
+                release("v0.3.2", prerelease = false, body = notesBody("Two.")),
+                release("v0.3.1", prerelease = false, body = notesBody("One.")),
+                release("v0.1.0", prerelease = true, body = notesBody("Zero.")),
+            ),
+        )
+
+        assertEquals(listOf("0.3.2", "0.3.1", "0.1.0"), releases.map { it.version.raw })
+        assertEquals("0.3.2", GitHubReleaseFeed.newest(releases)?.version?.raw)
+        assertEquals(listOf("Fixed:\n\n- Zero."), releases.filter { it.version.raw == "0.1.0" }.map { it.notes?.text })
     }
 
     /** The API returns newest-first today, but that is not a contract. */
@@ -153,9 +182,52 @@ class GitHubReleaseFeedTest {
 
     @Test
     fun theEndpointIsTheReleaseListNotTheLatestRelease() {
-        // Pinned because `/releases/latest` 404s for this repository — every release is a
-        // prerelease, and that endpoint skips them.
+        // Pinned because `/releases/latest` returns one release and skips prereleases, and
+        // "What's new" needs the installed version's own release from the list.
         assertTrue(GitHubReleaseFeed.Endpoint.endsWith("/releases?per_page=10"))
         assertFalse(GitHubReleaseFeed.Endpoint.contains("/releases/latest"))
+    }
+
+    @Test
+    fun eachReleaseCarriesItsOwnNotesAndDay() {
+        val releases = GitHubReleaseFeed.parse(
+            feed(
+                release("v0.3.3", body = notesBody("Three."), publishedAt = "2026-12-20T09:14:02Z"),
+                release("v0.3.2", body = notesBody("Two, wrapped\r\n  onto two lines.")),
+            ),
+        ).associateBy { it.version.raw }
+
+        val three = releases.getValue("0.3.3").notes!!
+        assertEquals("2026-12-20", three.date)
+        assertEquals(version("0.3.3"), three.version)
+        assertEquals("Fixed", three.groups.single().label)
+        assertEquals(listOf("Three."), three.groups.single().items)
+
+        val two = releases.getValue("0.3.2").notes!!
+        assertNull("no publish time in the feed", two.date)
+        assertEquals(listOf("Two, wrapped onto two lines."), two.groups.single().items)
+    }
+
+    /** A page without `---`, as every one was before 2026-12-03: no notes rather than the boilerplate. */
+    @Test
+    fun aReleaseWithoutTheSeparatorHasNoNotes() {
+        val oldStyle = "A **debug** build. Signed with this project's debug key."
+        val releases = GitHubReleaseFeed.parse(feed(release("v0.3.1", body = oldStyle), release("v0.3.0")))
+        assertTrue(releases.all { it.notes == null })
+        assertEquals(2, releases.size)
+    }
+
+    @Test
+    fun theNewestKeepsItsOwnNotesOnly() {
+        val newest = GitHubReleaseFeed.newest(
+            feed(release("v0.3.2", body = notesBody("Two.")), release("v0.3.3", body = notesBody("Three."))),
+        )
+        assertEquals(listOf("Three."), newest?.notes?.groups?.single()?.items)
+    }
+
+    @Test
+    fun aPublishTimeThatIsNotADateIsDropped() {
+        val release = GitHubReleaseFeed.parse(feed(release("v0.3.2", body = notesBody("Two."), publishedAt = "soon"))).single()
+        assertNull(release.notes?.date)
     }
 }

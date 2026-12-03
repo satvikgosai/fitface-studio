@@ -1,0 +1,62 @@
+name: Check
+
+# Runs the JVM unit tests and lint on every pull request and every push to main, so a
+# change is tested before it is tagged — the release workflow only builds.
+#
+# The uncommitted corpus is absent here, so the tests that read it skip themselves through
+# `Assume` (see docs/development.md#test); this is the clean-clone subset, not the recorded
+# corpus baseline. Like the release build, it fetches the two accessory SDK JARs and fails
+# if either does not match its pinned SHA-256.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # Basic caching, for the reason given in release.yml.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Run unit tests and lint
+        run: >
+          ./gradlew --no-daemon --continue
+          :core:model:testDebugUnitTest :core:format:testDebugUnitTest
+          :core:delivery:testDebugUnitTest :core:data:testDebugUnitTest
+          :core:ui:testDebugUnitTest
+          :feature:editor:testDebugUnitTest :feature:library:testDebugUnitTest
+          :app:lintDebug
+
+      - name: Keep the test and lint reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-reports
+          path: |
+            */build/reports/
+            */*/build/reports/
+          retention-days: 14

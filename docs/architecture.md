@@ -426,7 +426,7 @@ Persistent catalogue failures belong in `catalogFailure`; snackbar state is tran
 
 | Concern | Contract |
 | --- | --- |
-| Feed | `/releases?per_page=10`, because releases are prereleases and `/releases/latest` excludes them |
+| Feed | `/releases?per_page=10`: What's new needs the installed version's release as well as the newest, and `/releases/latest` returns one and skips the prereleases published up to 0.3.1 |
 | Ordering | Compare `AppVersion` numeric dotted components, not strings or API order; skip unsupported suffix forms like `v0.2.0-rc1` |
 | Empty/changed feed | No usable release is an error/unknown result, never “up to date” |
 | Download | Separate 64 MiB GitHub-host allowlist; reuse matching-size offered APK; no total `callTimeout` on slow transfers |
@@ -436,6 +436,10 @@ Persistent catalogue failures belong in `catalogFailure`; snackbar state is tran
 | Cancel | Check Job in read loop and before progress; cancel Call, delete scratch, abandon install session, rethrow cancellation |
 | Permission | Re-read unknown-sources permission on resume and when returning from cancel; no network recheck required |
 | Cleanup | Retain only an offered release newer than installed, not the installed release's cached APK |
+| Offer notes | The offered release's own `body` above its first `---` line (`Changelog.releaseNotes`, 8 KiB cap), shown with **Download** and with **Install**; releases skipped in between are not listed. A body without `---` gives none; every release page has one since 2026-12-03. Text only: links are not followed |
+| Finished download | Reopening the dialog checks again; when the offered release's file is already complete (`UpdateDownloads.isComplete`, the size `download` reuses it by) the offer inspects it and goes straight to **Install**, or to its blocker, instead of **Download** |
+| Daily check | `AppUpdater.checkDaily` from `AppMenuViewModel`'s start: fetches the feed when the last successful check is a day old (`UpdateSchedule`, `app_update` preferences), else reuses the version it found; also fetches at once while `WhatsNewRepository.needsNotes` (the feed has not been read since this version was installed). Feeds `notice` only, never the dialog's `state`; failures are logged and keep the old notice. The dialog's own check records too, and marks the offered version seen. The menu's entry reads **Update available** while the newest published version is above the installed one; its red dots last only until that version has been offered |
+| What's new | The installed version's own release notes, nothing bundled: every feed read (daily or the dialog's) hands the releases to `WhatsNewRepository.remember`, which keeps that version's text and publish day in `whats_new` preferences, or records that it has none. `WhatsNew.decide`: nothing on a fresh install or a downgrade (recorded at once); after an update, this version's notes once they are cached, so an offline first launch shows them on a later one; nothing, unrecorded, while there are none (a local build). Recorded on dismissal. About's **What's new** shows the cached notes and is hidden without them |
 
 `REQUEST_INSTALL_PACKAGES` is the only declaration in `:core:data`'s manifest.
 Install status uses a runtime receiver to avoid propagating a manifest component

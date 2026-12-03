@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
  * everything but Compose.
  */
 @Composable
-fun AboutDialog(version: String, onDismiss: () -> Unit) {
+fun AboutDialog(version: String, onDismiss: () -> Unit, onWhatsNew: (() -> Unit)? = null) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.ui_about_title)) },
@@ -73,6 +73,12 @@ fun AboutDialog(version: String, onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_diagnostics_close)) }
+        },
+        // A button rather than a line in the body, which landscape has no room for. Absent
+        // until this build's notes have been fetched from its release page, and for a build
+        // that has none (a local build between releases).
+        dismissButton = onWhatsNew?.let { open ->
+            { TextButton(onClick = open) { Text(stringResource(R.string.ui_whats_new_action)) } }
         },
     )
 }
@@ -146,6 +152,8 @@ data class UpdateDialogState(
     val message: String? = null,
     /** Whether the blocker is one the reader can clear from Settings. */
     val offerPermission: Boolean = false,
+    /** What the offered version changes, from its release page; shown until it is installed. */
+    val notes: List<NotesGroup> = emptyList(),
 )
 
 /**
@@ -254,6 +262,11 @@ private fun UpdateBody(state: UpdateDialogState) {
             },
             style = MaterialTheme.typography.bodyMedium,
         )
+        // With Install as well as Download: reopening the dialog after a download goes
+        // straight to Install, and what the update changes is still worth reading there.
+        if ((state.phase == UpdatePhase.AVAILABLE || state.phase == UpdatePhase.READY) && state.notes.isNotEmpty()) {
+            ReleaseNotes(state.notes, Modifier.padding(top = 14.dp))
+        }
         if (state.phase == UpdatePhase.DOWNLOADING) {
             LinearProgressIndicator(
                 progress = { state.fraction },

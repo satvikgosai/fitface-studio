@@ -920,6 +920,29 @@
     <code class="i">FitTopBarLayoutTest.theOpenMenuCostsTheBarNoWidth</code> is what keeps
     that true.
   </p>
+  <p class="note">
+    <strong>What's new</strong> is not a fourth entry. It shows the installed version's notes
+    from its release page: by itself once after an update, as soon as they have been fetched,
+    and again from a <strong>What's new</strong> button beside <strong>Close</strong> in
+    About, where it costs the body no height in landscape. That button is absent until the
+    notes are fetched, and for a build that has none. The update offer shows the offered
+    version's notes open, in its scrolling body, with <strong>Download</strong> and again
+    with <strong>Install</strong>, the buttons fixed below. Each shows one version only. All
+    draw <code class="i">ReleaseNotes</code>: in What's new the version and date as a heading
+    (the offer has none, as the line above names the version), the label in
+    <code class="i">labelMedium</code> secondary, then bullets with a hanging indent, one
+    node each for a screen reader.
+  </p>
+  <p class="note">
+    While a newer published version is not installed, the menu's <strong>Check for
+    update</strong> reads <strong>Update available</strong>. Until the update dialog has
+    offered that version, a 6dp red (<code class="i">#FF3B30</code>, both themes) dot also
+    marks it as new: inside the top-right corner of the <code class="i">≡</code> button, clear
+    of its outline, drawn over it rather than laid out, so no dimension of the button changes;
+    and 6dp after the entry's words (not in the trailing slot, which sits at the menu's right
+    edge). The theme's coral <code class="i">error</code> read as a tint, not a notification.
+    <code class="i">LocalUpdateMark</code> carries both from the app to every screen's menu.
+  </p>
   <div class="scroller"><table>
     <tr><th>Bar at 360dp</th><th>dp</th><th>Note</th></tr>
     <tr><td class="m">horizontal padding</td><td class="m">16 + 16</td><td class="m">fixed</td></tr>
