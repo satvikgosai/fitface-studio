@@ -365,6 +365,21 @@ data class CatalogFace(
 ) {
     /** Numeric face id, used for sorting. Always parseable: the id is five digits. */
     val faceNumber: Int get() = faceId.toIntOrNull() ?: Int.MAX_VALUE
+
+    /**
+     * Whether a search for [query] should show this face.
+     *
+     * One predicate for every page that lists catalogue faces, so a face the library finds is
+     * a face the import page finds. A blank query matches everything.
+     */
+    fun matches(query: String): Boolean {
+        val needle = query.trim()
+        if (needle.isEmpty()) return true
+        return name.contains(needle, ignoreCase = true) ||
+            description.contains(needle, ignoreCase = true) ||
+            faceId.contains(needle) ||
+            appId.contains(needle, ignoreCase = true)
+    }
 }
 
 data class FaceCatalog(
@@ -376,30 +391,43 @@ data class FaceCatalog(
 )
 
 /**
- * How the catalogue grid is ordered.
+ * How a list of catalogue faces is ordered: the library's grid and the import page's.
  *
- * The labels are **not** here. They used to be, as a `label` property, which made them the
- * only user-facing copy in the app outside a `strings.xml` — and a reversible sort needs two
- * labels per entry, in the reader's language. `:core:model` has no resources, so the wording
- * belongs to the screen that draws the chips.
+ * The labels are **not** here. `:core:model` has no resources, and a reversible sort needs two
+ * labels per entry in the reader's language, so the wording belongs to `:core:ui`'s sort row.
  */
 enum class CatalogSort {
+    /** The faces this person used most recently first; see [FaceRecency]. */
     RECENT,
     NAME,
     NUMBER,
     ;
 
     /**
-     * @param reversed flips the order this entry names. `RECENT` reversed is oldest first,
-     *   which means genuinely reversing the catalogue's own order — unreversed it is a no-op
-     *   because the store already serves newest first, and reading that as "nothing to do"
-     *   in both directions is what would leave the chip inert.
+     * @param reversed flips the order this entry names.
+     * @param lastUsed `faceId` to when that face was last used, from [FaceRecency.of]. Only
+     *   [RECENT] reads it. Faces used most recently lead; faces never used follow in the order
+     *   the store served them, which is newest published first, so a fresh install looks as
+     *   it did before anything was recorded. Reversed is that whole order backwards: the
+     *   store order is a total order, so reversing the comparator and reversing the list are
+     *   the same thing here, and the chip is never inert.
      */
-    fun apply(faces: List<CatalogFace>, reversed: Boolean = false): List<CatalogFace> =
+    fun apply(
+        faces: List<CatalogFace>,
+        reversed: Boolean = false,
+        lastUsed: Map<String, Long> = emptyMap(),
+    ): List<CatalogFace> =
         when (this) {
-            // Not `sortedWith(...)`: there is no key to sort on, only the order it arrived
-            // in, so the reversal is of the list itself.
-            RECENT -> if (reversed) faces.reversed() else faces
+            RECENT -> {
+                val ordered = faces.withIndex()
+                    .sortedWith(
+                        compareByDescending<IndexedValue<CatalogFace>> {
+                            lastUsed[it.value.faceId] ?: Long.MIN_VALUE
+                        }.thenBy { it.index },
+                    )
+                    .map { it.value }
+                if (reversed) ordered.reversed() else ordered
+            }
             // Only the *name* comparator is reversed, and the tiebreak is appended after.
             // Reversing the whole thing — or the sorted list — would flip the tiebreak with
             // it, so two faces sharing a name would swap places for a reason nothing on
@@ -413,6 +441,25 @@ enum class CatalogSort {
                 compareBy(CatalogFace::faceNumber).maybeReversed(reversed),
             )
         }
+}
+
+/**
+ * When someone last used each catalogue face, for [CatalogSort.RECENT].
+ *
+ * A face counts as used when it was taken as an import donor (recorded by
+ * [FaceActivityRepository]) or when a project on it was created, opened or edited (read from
+ * the project's own times, which already record exactly that). Merely opening a face's sheet
+ * to look at it does not count: the grid would reshuffle behind the sheet as it closed.
+ */
+object FaceRecency {
+    fun of(recorded: Map<String, Long>, projects: List<ProjectSummary>): Map<String, Long> {
+        val latest = HashMap(recorded)
+        for (project in projects) {
+            val time = maxOf(project.updatedAtEpochMillis, project.importedAtEpochMillis)
+            latest.merge(project.faceId, time, ::maxOf)
+        }
+        return latest
+    }
 }
 
 /** How the projects list is ordered. Labels live with the screen, as for [CatalogSort]. */
@@ -1680,6 +1727,19 @@ interface FaceCatalogRepository {
         styleId: Int,
         onProgress: (DownloadProgress) -> Unit = {},
     ): FacePackage
+}
+
+/**
+ * Uses of catalogue faces that leave no project behind — today, taking a face as an import
+ * donor. Project times cover the rest; [FaceRecency] joins the two.
+ *
+ * Private to the phone and never written into diagnostics.
+ */
+interface FaceActivityRepository {
+    /** `faceId` to the last time it was used, in epoch milliseconds. */
+    val lastUsed: Flow<Map<String, Long>>
+
+    suspend fun recordUse(faceId: String, atEpochMillis: Long = System.currentTimeMillis())
 }
 
 private fun ByteArray.sha256(): String =

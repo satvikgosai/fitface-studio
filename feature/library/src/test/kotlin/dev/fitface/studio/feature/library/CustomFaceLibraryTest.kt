@@ -49,7 +49,7 @@ class CustomFaceLibraryTest {
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun opened(catalog: FakeCatalog): LibraryViewModel =
-        LibraryViewModel(repository, catalog, DiagnosticsLog(), mockk<DiagnosticsReporter>(relaxed = true))
+        LibraryViewModel(repository, catalog, DiagnosticsLog(), mockk<DiagnosticsReporter>(relaxed = true), FakeFaceActivity())
             .also { settle() }
 
     @Test

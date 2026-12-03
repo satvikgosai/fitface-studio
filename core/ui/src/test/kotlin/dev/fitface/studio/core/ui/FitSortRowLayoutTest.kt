@@ -1,4 +1,4 @@
-package dev.fitface.studio.feature.library
+package dev.fitface.studio.core.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -7,11 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
-import dev.fitface.studio.core.model.CatalogSort
-import dev.fitface.studio.core.model.ProjectSort
-import dev.fitface.studio.core.ui.FitFaceTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,8 +27,8 @@ import org.robolectric.annotation.GraphicsMode
  * finger that had just tapped it. And the two pages worded the same three chips differently,
  * so switching tabs moved the whole row as well.
  *
- * Both are fixed by the wording rather than by the layout: the pages share one set of labels,
- * and both labels of a direction pair are the same number of characters. `labelMedium` is
+ * Both are fixed by the wording rather than by the layout: every page takes its labels from
+ * [fitSortLabel], and both labels of a direction pair are the same number of characters. `labelMedium` is
  * `FontFamily.Monospace`, so equal length is equal width. These assertions are what stop a
  * later edit — or a translation — from quietly reintroducing the shove.
  *
@@ -41,13 +39,13 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h800dp-xhdpi")
-class SortChipLayoutTest {
+class FitSortRowLayoutTest {
 
     @get:Rule
     val compose = createComposeRule()
 
     private var reversed by mutableStateOf(false)
-    private var selected by mutableStateOf(CatalogSort.RECENT)
+    private var selected by mutableStateOf(FitSort.RECENT)
 
     @Test
     fun reversingASortDoesNotShoveTheChipsAfterIt() {
@@ -55,20 +53,20 @@ class SortChipLayoutTest {
         // and every chip to its right jumped sideways under the finger that had just
         // tapped. Measuring the *neighbours* is what makes this test real — the selected
         // chip is first in the row, so its own left edge cannot move whatever it does.
-        val labels = mutableMapOf<Pair<CatalogSort, Boolean>, String>()
+        val labels = mutableMapOf<Pair<FitSort, Boolean>, String>()
         compose.setContent {
-            for (option in CatalogSort.entries) {
-                labels[option to false] = catalogSortLabel(option, false)
-                labels[option to true] = catalogSortLabel(option, true)
+            for (option in FitSort.entries) {
+                labels[option to false] = fitSortLabel(option, false)
+                labels[option to true] = fitSortLabel(option, true)
             }
             FitFaceTheme(darkTheme = true) {
                 Box(Modifier.width(360.dp)) {
-                    LibrarySortRow(
-                        options = CatalogSort.entries,
+                    FitSortRow(
+                        options = FitSort.entries,
                         selected = selected,
                         reversed = reversed,
                         enabled = true,
-                        label = { entry, flip -> catalogSortLabel(entry, flip) },
+                        kind = { it },
                         onSelect = {},
                         onReverse = {},
                     )
@@ -76,10 +74,10 @@ class SortChipLayoutTest {
             }
         }
 
-        for (option in CatalogSort.entries) {
+        for (option in FitSort.entries) {
             // Every chip that is not the one being reversed keeps its wording, so each is
             // findable by the same string before and after.
-            val neighbours = CatalogSort.entries.filter { it != option }
+            val neighbours = FitSort.entries.filter { it != option }
                 .map { labels.getValue(it to false) }
 
             selected = option
@@ -100,51 +98,58 @@ class SortChipLayoutTest {
     }
 
     @Test
-    fun theTwoPagesWordTheSameChipsIdentically() {
-        // Switching tabs must not reword a chip that means the same kind of thing, or the
-        // whole row steps sideways as the page changes.
-        var catalogue = emptyList<String>()
-        var projects = emptyList<String>()
+    fun theSelectedChipSaysItsDirectionInWords() {
+        // TalkBack reads "↓" as "down arrow", which does not say which end comes first.
         compose.setContent {
-            catalogue = CatalogSort.entries.flatMap { option ->
-                listOf(catalogSortLabel(option, false), catalogSortLabel(option, true))
-            }
-            projects = ProjectSort.entries.flatMap { option ->
-                listOf(projectSortLabel(option, false), projectSortLabel(option, true))
+            FitFaceTheme(darkTheme = true) {
+                FitSortRow(
+                    options = FitSort.entries,
+                    selected = selected,
+                    reversed = reversed,
+                    enabled = true,
+                    kind = { it },
+                    onSelect = {},
+                    onReverse = {},
+                )
             }
         }
-        assertEquals(catalogue, projects)
+        compose.onNodeWithContentDescription(
+            "Sorted by Recent, most recent first. Tap to reverse.",
+        ).assertExists()
+        compose.onNodeWithContentDescription("Name, A to Z").assertExists()
+        reversed = true
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(
+            "Sorted by Recent, least recent first. Tap to reverse.",
+        ).assertExists()
     }
 
     /**
      * And the row has to fit the narrowest phone this app runs on.
      *
-     * "Face number ↑" made the row 318dp wide against the 288dp a 320dp screen leaves inside
-     * `LibraryPageInsets`, so the last chip was cut off by the screen edge — with the arrow,
-     * the half of the label that says which way it sorts, in the part that had scrolled out
-     * of sight. The row does scroll, which is why nothing threw and no test caught it.
+     * A 320dp screen leaves 288dp inside a page's insets. Three eight-character labels made
+     * the row about 298dp wide, so the last chip was cut off by the screen edge — with the
+     * arrow, the half of the label that says which way it sorts, in the part that had
+     * scrolled out of sight. The row does scroll, which is why nothing threw. An earlier
+     * per-label bound of eight characters promised that width would fit; on a device it did
+     * not.
      *
      * Counted in characters rather than measured in pixels, for the reason
      * `FitTopBarLayoutTest` gives: Robolectric's font metrics are not the device's, and a
      * measurement that reads as fitting here can still clip in someone's hand. Characters
      * are exact — `labelMedium` is `FontFamily.Monospace`, which is the same property the
-     * pair-length assertion above rests on. Eight is the budget at 320dp with the SORT label,
-     * three chips and the spacing between them; the arithmetic is in `strings.xml`.
+     * pair-length assertion below rests on. The 22 is worked out on [FitSortRow].
      */
     @Test
-    fun noSortLabelIsWiderThanTheNarrowestPhoneFits() {
-        var labels = emptyList<String>()
+    fun theChipsFitTheNarrowestPhoneInEitherDirection() {
+        var widest = 0
         compose.setContent {
-            labels = CatalogSort.entries.flatMap { option ->
-                listOf(catalogSortLabel(option, false), catalogSortLabel(option, true))
+            // The widest the row can be: each chip in whichever direction is longer.
+            widest = FitSort.entries.sumOf { option ->
+                maxOf(fitSortLabel(option, false).length, fitSortLabel(option, true).length)
             }
         }
-        for (label in labels) {
-            assertTrue(
-                "\"$label\" is ${label.length} characters; the row fits 8",
-                label.length <= 8,
-            )
-        }
+        assertTrue("the chips' labels come to $widest characters; the row fits 22", widest <= 22)
     }
 
     @Test
@@ -154,8 +159,8 @@ class SortChipLayoutTest {
         // a pixel count.
         var pairs = emptyList<Pair<String, String>>()
         compose.setContent {
-            pairs = CatalogSort.entries.map { option ->
-                catalogSortLabel(option, false) to catalogSortLabel(option, true)
+            pairs = FitSort.entries.map { option ->
+                fitSortLabel(option, false) to fitSortLabel(option, true)
             }
         }
         for ((natural, flipped) in pairs) {

@@ -51,7 +51,7 @@ class ProjectTransferWiringTest {
     }
 
     private fun viewModel(): LibraryViewModel =
-        LibraryViewModel(repository, FakeCatalog(), DiagnosticsLog(), mockk(relaxed = true))
+        LibraryViewModel(repository, FakeCatalog(), DiagnosticsLog(), mockk(relaxed = true), FakeFaceActivity())
             .also { settle() }
 
     /**

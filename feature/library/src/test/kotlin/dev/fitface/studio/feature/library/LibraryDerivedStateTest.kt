@@ -57,6 +57,28 @@ class LibraryDerivedStateTest {
         )
     }
 
+    @Test
+    fun theCatalogueOpensOnRecentWithTheFacesSomeoneUsedFirst() {
+        // Bold was taken as an import donor, Aurora has a project; Zenith, never used, keeps
+        // its place in the store's order behind both.
+        val state = LibraryUiState(
+            faces = faces,
+            faceUses = mapOf("00030" to 500L),
+            projects = listOf(project(1, faceId = "00022", updatedAt = 900)),
+        )
+        assertEquals(CatalogSort.RECENT, state.sort)
+        assertEquals(listOf("Aurora", "Bold", "Zenith"), state.visibleFaces.names())
+        assertEquals(
+            listOf("Zenith", "Bold", "Aurora"),
+            state.copy(sortReversed = true).visibleFaces.names(),
+        )
+    }
+
+    @Test
+    fun withNothingUsedTheCatalogueKeepsTheStoreOrder() {
+        assertEquals(faces.names(), LibraryUiState(faces = faces).visibleFaces.names())
+    }
+
     // -- Projects search ----------------------------------------------------
 
     @Test

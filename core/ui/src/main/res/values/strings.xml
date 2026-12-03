@@ -123,4 +123,34 @@
     <string name="ui_details_collapse">Collapse %1$s</string>
     <string name="ui_details_expanded">Expanded</string>
     <string name="ui_details_collapsed">Collapsed</string>
+
+    <!-- FitSearchField and FitSortRow, shared by Watch faces, Your projects and the import
+         page's face list, so no page can word the same order differently. -->
+    <string name="ui_search_clear">Clear the search</string>
+    <string name="ui_sort_label">Sort</string>
+    <!-- The selected chip shows the direction it is in and reverses on a second tap; the
+         rest name the order they would put the list in. Recent and Number carry an arrow
+         that means the same for both: ↓ high to low (most recent first), ↑ low to high.
+         Both labels of a pair MUST stay the same number of characters: labelMedium is
+         monospace, so equal length is equal width, and that is what stops the chip
+         resizing when it is reversed and shoving the row sideways.
+         The row is also a width budget, and a tight one: the three chips' labels may come to
+         22 characters at most, or the last chip is cut off by the screen edge of a 320dp
+         phone. That is why the arrows sit against their word with no space. FitSortRow has
+         the arithmetic. -->
+    <string name="ui_sort_recent_desc">Recent↓</string>
+    <string name="ui_sort_recent_asc">Recent↑</string>
+    <string name="ui_sort_name_az">Name A–Z</string>
+    <string name="ui_sort_name_za">Name Z–A</string>
+    <string name="ui_sort_number_asc">Number↑</string>
+    <string name="ui_sort_number_desc">Number↓</string>
+    <!-- The same orders in words: TalkBack reads an arrow as "down arrow". -->
+    <string name="ui_sort_recent_desc_a11y">Recent, most recent first</string>
+    <string name="ui_sort_recent_asc_a11y">Recent, least recent first</string>
+    <string name="ui_sort_name_az_a11y">Name, A to Z</string>
+    <string name="ui_sort_name_za_a11y">Name, Z to A</string>
+    <string name="ui_sort_number_asc_a11y">Number, lowest first</string>
+    <string name="ui_sort_number_desc_a11y">Number, highest first</string>
+    <!-- Only the label can say what a second tap does; the chip looks the same either way. -->
+    <string name="ui_sort_reverse_a11y">Sorted by %1$s. Tap to reverse.</string>
 </resources>

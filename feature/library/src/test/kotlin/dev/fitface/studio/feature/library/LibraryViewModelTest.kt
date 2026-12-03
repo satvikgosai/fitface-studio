@@ -85,7 +85,7 @@ class LibraryViewModelTest {
     fun theProjectsAreUnknownUntilTheFirstReadEvenAnEmptyOne() {
         val saved = MutableSharedFlow<List<ProjectSummary>>(extraBufferCapacity = 1)
         every { repository.observeProjects() } returns saved
-        val viewModel = LibraryViewModel(repository, FakeCatalog(loaded = catalogue), DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, FakeCatalog(loaded = catalogue), DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         assertFalse(viewModel.state.value.projectsLoaded)
 
@@ -100,7 +100,7 @@ class LibraryViewModelTest {
     fun tappingAFaceWhileTheCatalogueRefreshesOpensTheSheet() {
         val catalog = FakeCatalog(cached = catalogue.copy(fromCache = true))
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
 
         val opening = viewModel.state.value
@@ -128,7 +128,7 @@ class LibraryViewModelTest {
             uneditable = setOf(faces[0].appId),
         )
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.selectFace(faces[0])
 
@@ -145,7 +145,7 @@ class LibraryViewModelTest {
     fun tappingAnotherFaceWhileADownloadIsInFlightIsIgnored() {
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         assertFalse(viewModel.state.value.isLoadingCatalog)
         viewModel.selectFace(faces[0])
@@ -166,7 +166,7 @@ class LibraryViewModelTest {
         coEvery { repository.openProject(any()) } coAnswers { awaitCancellation() }
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.openProject(project)
         settle()
@@ -190,7 +190,7 @@ class LibraryViewModelTest {
         coEvery { repository.duplicateProject(any()) } returns DuplicatedProject(32, "Aurora 4")
         val catalog = FakeCatalog(cached = catalogue.copy(fromCache = true))
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         assertTrue(viewModel.state.value.isLoadingCatalog)
         assertFalse(viewModel.state.value.isBusy)
@@ -211,7 +211,7 @@ class LibraryViewModelTest {
     @Test
     fun importWaitsWhileAProjectIsOpening() {
         coEvery { repository.openProject(any()) } coAnswers { awaitCancellation() }
-        val viewModel = LibraryViewModel(repository, FakeCatalog(loaded = catalogue), DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, FakeCatalog(loaded = catalogue), DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.openProject(project)
         settle()
@@ -228,7 +228,7 @@ class LibraryViewModelTest {
     fun aRefreshInFlightIsNotStartedTwice() {
         val catalog = FakeCatalog(cached = catalogue.copy(fromCache = true))
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.refreshCatalog()
         settle()
@@ -266,7 +266,7 @@ class LibraryViewModelTest {
         coEvery { repository.openProject(any()) } coAnswers { awaitCancellation() }
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.openProject(project)
         settle()
@@ -281,7 +281,7 @@ class LibraryViewModelTest {
         coEvery { repository.openProject(any()) } coAnswers { awaitCancellation() }
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.openProject(project)
         settle()
@@ -305,7 +305,7 @@ class LibraryViewModelTest {
         coEvery { repository.openProject(any()) } coAnswers { awaitCancellation() }
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.selectFace(faces[0])
         viewModel.openProject(project)
@@ -323,7 +323,7 @@ class LibraryViewModelTest {
     fun startingANewProjectDuringACatalogueRefreshIsAllowed() {
         val catalog = FakeCatalog(cached = catalogue.copy(fromCache = true))
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         assertTrue(viewModel.state.value.isLoadingCatalog)
         viewModel.selectFace(faces[0])
@@ -348,7 +348,7 @@ class LibraryViewModelTest {
         coEvery { repository.openProject(project.id) } coAnswers { opened.await() }
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         val events = mutableListOf<LibraryEvent>()
         val collector = CoroutineScope(Dispatchers.Main.immediate).launch {
@@ -406,7 +406,7 @@ class LibraryViewModelTest {
             mockk<EditorSnapshot>(relaxed = true) { every { projectId } returns 12 }
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.selectFace(faces[0])
         viewModel.openProject(project)
@@ -429,7 +429,7 @@ class LibraryViewModelTest {
             WatchFaceException("This project's package is missing.", "no local APK")
         val catalog = FakeCatalog(loaded = catalogue)
 
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
         viewModel.openProject(project)
         settle()
@@ -514,7 +514,7 @@ class LibraryViewModelTest {
                 "resultCode=1005 message=locale not supported",
             ),
         )
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
 
         val state = viewModel.state.value
@@ -535,7 +535,7 @@ class LibraryViewModelTest {
         // catalogFromCache kept its default through the failure branch, so the header read
         // "LIVE CATALOGUE - 0 faces" directly above a panel saying it was unavailable.
         val catalog = FakeCatalog(failure = WatchFaceException("nope"))
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
 
         assertTrue(viewModel.state.value.faces.isEmpty())
@@ -553,7 +553,7 @@ class LibraryViewModelTest {
                 "resultCode=1005 message=locale not supported",
             ),
         )
-        LibraryViewModel(repository, catalog, diagnostics, reporter())
+        LibraryViewModel(repository, catalog, diagnostics, reporter(), FakeFaceActivity())
         settle()
 
         val recorded = diagnostics.snapshot().single { it.tag == "LibraryViewModel" }
@@ -563,7 +563,7 @@ class LibraryViewModelTest {
     @Test
     fun aSuccessfulLoadClearsAnEarlierFailure() {
         val catalog = FakeCatalog(loaded = catalogue)
-        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter())
+        val viewModel = LibraryViewModel(repository, catalog, DiagnosticsLog(), reporter(), FakeFaceActivity())
         settle()
 
         assertNull(viewModel.state.value.catalogFailure)

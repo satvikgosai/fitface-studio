@@ -39,10 +39,14 @@ Fixed:
   instead of **Download** and a moment of downloading.
 - On Android 14 and older, the 61st change to a face in one sitting could fail. Edits now
   keep working however many you make.
+- **Recent↓** on **Watch faces** puts the faces you last worked on first, instead of the
+  ones the store published last.
 
 Added:
 
 - **Install** warns when a style may have too many pictures for the watch to show.
+- Choosing a face to import a widget or background from has the same search and sort as
+  **Watch faces**, starting with the faces you used most recently.
 - **What's new** shows what the installed version changed, once after the app updates and
   again from **About this app**. **Check for update** shows what the new version changes
   before you download it.

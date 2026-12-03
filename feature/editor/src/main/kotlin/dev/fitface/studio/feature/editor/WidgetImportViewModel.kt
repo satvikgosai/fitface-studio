@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -50,6 +51,17 @@ data class WidgetImportUiState(
      */
     val cachedFaces: Set<String> = emptySet(),
     val query: String = "",
+    /** The face list's order: Recent by default, as on the library's pages. */
+    val sort: CatalogSort = CatalogSort.RECENT,
+    val sortReversed: Boolean = false,
+    /**
+     * When each face was last used, from [FaceRecency], read once as the catalogue loads.
+     *
+     * Not followed live: taking a face as a donor records a use, and a list that reordered
+     * as someone came back to it would move the face they had just looked at out from under
+     * them. The next time the importer opens, it leads.
+     */
+    val lastUsed: Map<String, Long> = emptyMap(),
     val selectedFace: CatalogFace? = null,
     val donor: WidgetDonor? = null,
     val variant: EditorVariant? = null,
@@ -111,10 +123,9 @@ data class WidgetImportUiState(
     val batchRemaining: List<Int> get() =
         batch.filter { it.outcome == WidgetImportOutcome.QUEUED }.map { it.globalIndex }
     val batchRunning: Boolean get() = batch.any { it.outcome == WidgetImportOutcome.ADDING }
-    /** The faces the picker is showing, after the search box. */
-    val visibleFaces: List<CatalogFace> get() = faces.filter { face ->
-        face.faceId.contains(query, true) || face.name.contains(query, true)
-    }
+    /** The faces the picker is showing, after the search box and the sort chips. */
+    val visibleFaces: List<CatalogFace> get() =
+        sort.apply(faces.filter { it.matches(query) }, sortReversed, lastUsed)
 }
 
 /** A cancellable catalogue-only flow. It never asks for or opens another project. */
@@ -123,6 +134,7 @@ class WidgetImportViewModel @Inject constructor(
     private val catalog: FaceCatalogRepository,
     private val repository: WatchFaceRepository,
     private val diagnostics: DiagnosticsLog,
+    private val activity: FaceActivityRepository,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(WidgetImportUiState())
     val state = mutable.asStateFlow()
@@ -151,6 +163,11 @@ class WidgetImportViewModel @Inject constructor(
 
     fun setQuery(query: String) { mutable.update { it.copy(query = query) } }
 
+    /** Choosing another order starts it in its natural direction, as the library's chips do. */
+    fun setSort(sort: CatalogSort) { mutable.update { it.copy(sort = sort, sortReversed = false) } }
+
+    fun reverseSort() { mutable.update { it.copy(sortReversed = !it.sortReversed) } }
+
     /** Keep donor choices, but all review tickets must be rebuilt against the new bytes. */
     fun acceptStyleDeletion(snapshot: EditorSnapshot) {
         val current = mutable.value
@@ -169,7 +186,8 @@ class WidgetImportViewModel @Inject constructor(
     fun loadCatalog() = run {
         val faces = (catalog.cachedCatalog()?.takeIf { it.faces.isNotEmpty() } ?: catalog.loadCatalog()).faces
         val unavailable = catalog.uneditableAppIds()
-        mutable.update { it.copy(faces = faces, uneditable = unavailable) }
+        val lastUsed = lastUsed()
+        mutable.update { it.copy(faces = faces, uneditable = unavailable, lastUsed = lastUsed) }
         // Read for the whole catalogue, for the badge on every card: a face that costs a
         // 30 MB download should say so before it is tapped, not after.
         val cached = faces.filter { catalog.isPackageCached(it) }.map { it.productId }.toSet()
@@ -197,6 +215,8 @@ class WidgetImportViewModel @Inject constructor(
             val donor = repository.inspectWidgetDonor(packageBytes)
             active.ensureActive()
             val variant = donor.variants.firstOrNull() ?: throw WatchFaceException("This face has no editable variants.")
+            // Taken as a donor: that is a use, whatever is or is not imported from it.
+            recordUse(face)
             mutable.update { it.copy(donor = donor, variant = variant, stage = WidgetImportStage.WIDGETS, progress = null) }
             readVariant(donor, variant)
         }
@@ -510,6 +530,29 @@ class WidgetImportViewModel @Inject constructor(
         val handle = mutable.value.donor?.handle ?: return
         viewModelScope.launch { repository.releaseWidgetDonor(handle) }
     }
+    /**
+     * The order the face list's Recent sort follows. An unreadable record only costs the
+     * order, never the importer, so it falls back to the store's.
+     */
+    private suspend fun lastUsed(): Map<String, Long> = try {
+        FaceRecency.of(activity.lastUsed.first(), repository.observeProjects().first())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        diagnostics.warn("WidgetImport", "Could not read which faces were used recently", null, error)
+        emptyMap()
+    }
+
+    private suspend fun recordUse(face: CatalogFace) {
+        try {
+            activity.recordUse(face.faceId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            diagnostics.warn("WidgetImport", "Could not record a face as used", null, error)
+        }
+    }
+
     private fun cancelWork() { generation++; work?.cancel(); work = null }
     private fun run(block: suspend () -> Unit) {
         cancelWork()

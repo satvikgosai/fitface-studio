@@ -11,7 +11,9 @@ import dev.fitface.studio.core.data.DiagnosticsReporter
 import dev.fitface.studio.core.model.CatalogSort
 import dev.fitface.studio.core.model.DiagnosticsLog
 import dev.fitface.studio.core.model.DiagnosticsSection
+import dev.fitface.studio.core.model.FaceActivityRepository
 import dev.fitface.studio.core.model.FaceCatalogRepository
+import dev.fitface.studio.core.model.FaceRecency
 import dev.fitface.studio.core.model.ProjectArchiveNaming
 import dev.fitface.studio.core.model.ProjectSort
 import dev.fitface.studio.core.model.isOutdated
@@ -68,6 +70,11 @@ data class LibraryUiState(
     val sort: CatalogSort = CatalogSort.RECENT,
     /** Whether [sort] runs against the order its own label names, or backwards. */
     val sortReversed: Boolean = false,
+    /**
+     * When each face was last taken as an import donor, from [FaceActivityRepository]. Joined
+     * with [projects] by [FaceRecency] for the Recent sort; see [visibleFaces].
+     */
+    val faceUses: Map<String, Long> = emptyMap(),
     /**
      * Every saved project.
      *
@@ -205,18 +212,10 @@ data class LibraryUiState(
 
     val visibleFaces: List<CatalogFace>
         get() {
-            val needle = query.trim()
-            val matched = if (needle.isEmpty()) {
-                faces
-            } else {
-                faces.filter { face ->
-                    face.name.contains(needle, ignoreCase = true) ||
-                        face.description.contains(needle, ignoreCase = true) ||
-                        face.faceId.contains(needle) ||
-                        face.appId.contains(needle, ignoreCase = true)
-                }
-            }
-            return sort.apply(matched, sortReversed)
+            val matched = faces.filter { it.matches(query) }
+            // Only Recent reads it, and only then is it worth joining every project in.
+            val lastUsed = if (sort == CatalogSort.RECENT) FaceRecency.of(faceUses, projects) else emptyMap()
+            return sort.apply(matched, sortReversed, lastUsed)
         }
 
     val visibleProjects: List<ProjectSummary>
@@ -333,6 +332,7 @@ class LibraryViewModel @Inject constructor(
     private val catalog: FaceCatalogRepository,
     private val diagnostics: DiagnosticsLog,
     private val reporter: DiagnosticsReporter,
+    private val activity: FaceActivityRepository,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(LibraryUiState())
     val state = mutableState.asStateFlow()
@@ -346,6 +346,9 @@ class LibraryViewModel @Inject constructor(
             repository.observeProjects().collect { saved ->
                 mutableState.update { it.copy(projects = saved, projectsLoaded = true) }
             }
+        }
+        viewModelScope.launch {
+            activity.lastUsed.collect { uses -> mutableState.update { it.copy(faceUses = uses) } }
         }
         viewModelScope.launch {
             if (reporter.hasPreviousCrash()) {

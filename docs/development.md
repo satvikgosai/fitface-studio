@@ -47,7 +47,7 @@ credentials are deliberately not stored in this repository.
 ```
 
 Last recorded corpus-backed verification (2026-12-03):
-**1159 tests collected, 1158 passed, 1 skipped, 0 failures, 0 lint errors,
+**1175 tests collected, 1174 passed, 1 skipped, 0 failures, 0 lint errors,
 118 lint warnings.**
 `:app:lintDebug` checks every module (`checkDependencies` in `app/build.gradle.kts`); before
 2026-12-03 it checked only `:app`, and a `NewApi` error in `:core:data` shipped unnoticed.
