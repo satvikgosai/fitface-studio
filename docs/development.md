@@ -5,7 +5,8 @@
 Android Studio with its bundled JBR, Android SDK 36, and the checked-in Gradle
 wrapper. Pass the JBR explicitly instead of relying on the system Java. Java 17
 is the compilation target; the bundled runtime can be newer (the recorded local
-verification used JBR 25.0.2). CI uses Temurin 17.
+verification used JBR 25.0.2). The release build uses Temurin 17; the test workflow uses
+Temurin 21, because Robolectric needs Java 21 for SDK 36.
 
 ```bash
 JBR='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
@@ -46,10 +47,13 @@ credentials are deliberately not stored in this repository.
   :app:lintDebug
 ```
 
-Last recorded corpus-backed verification (2026-11-23, 0.3.1 release check):
-**1107 tests collected, 1106 passed, 1 skipped, 0 failures, 0 lint errors,
-26 lint warnings.**
-Those warnings were dependency/SDK notices. These are recorded results, not an
+Last recorded corpus-backed verification (2026-12-04):
+**1183 tests collected, 1182 passed, 1 skipped, 0 failures, 0 lint errors,
+123 lint warnings.**
+`:app:lintDebug` checks every module (`checkDependencies` in `app/build.gradle.kts`); before
+2026-12-03 it checked only `:app`, and a `NewApi` error in `:core:data` shipped unnoticed.
+The warnings are dependency and SDK notices, plurals, KTX and unused-resource suggestions;
+an error fails the task. These are recorded results, not an
 assertion that a later checkout has already passed; run the command above.
 
 The skipped test is `IdentityTransferProtocolTest`, which needs recorded protocol
@@ -171,10 +175,17 @@ download/edit path for face `00112`.
 - Real gestures are not driven by tests. Pure hit testing, clamping and drag-axis
   helpers are covered; stale gesture inputs and accumulation still need UI checks.
 - The updater dialogs/state-to-UI mapping in `:app` have no automated UI coverage.
-  Decision tests cover versions, feed, allowlists and signing verdicts. Recorded
-  emulator checks covered offer/download, permission handoff, installer confirmation
-  and cancellation, network failure, and a 0.1.0 → 0.1.1 self-install preserving
-  projects. A real-device signing-key mismatch remains untested.
+  Decision tests cover versions, feed, release notes, allowlists, signing verdicts, the
+  daily schedule, What's new's show-once rule and the offer for a finished download.
+  Recorded emulator checks covered offer/download, permission handoff, installer
+  confirmation and cancellation, network failure, and a 0.1.0 → 0.1.1 self-install
+  preserving projects; on 2026-12-02 the menu's **Update available** and dots, and
+  reopening after a finished download going to **Install**. Exercise the offer with a local
+  build whose `versionName`/`versionCode` are temporarily lowered below the newest release,
+  installed with `adb install -r -d`. On 2026-12-03, after every release page was rewritten
+  with its changelog section and `---`, a copy labelled 0.3.0 showed 0.3.1's notes in the
+  offer and 0.3.0's under **About → What's new**. A real-device signing-key mismatch
+  remains untested.
 - An emulator cannot verify watch rendering, channel handover or timeout recovery.
   See [delivery gaps](direct-install.md#unverified) and
   [format gaps](bin-format.md#hardware-coverage-and-open-cases).
@@ -233,6 +244,36 @@ that this is a **debug** signing key and confers nothing: it is not a release ke
 anyone holding it can produce an APK a device will accept as an update.
 
 The release workflow builds the debug APK; it does not run the test suite. A `v*`
-tag publishes a GitHub prerelease; a manual run uploads a build artifact retained
-for 90 days. Preserve the key across releases. See [CONTRIBUTING](../CONTRIBUTING.md)
-for review conventions; do not store secret values in repository or local notes.
+tag publishes a GitHub release; a manual run uploads a build artifact retained
+for 90 days, as the APK itself rather than a ZIP. Preserve the key across releases.
+See [CONTRIBUTING](../CONTRIBUTING.md) for review conventions; do not store secret
+values in repository or local notes.
+
+The release notes are the tag's own `CHANGELOG.md` section, `## <version> ` for tag
+`v<version>`, followed by the signing note and the APK's SHA-256. A tag whose version has
+no section fails before building, so write the changelog entry before tagging. The tag must
+also match `versionName` in `app/build.gradle.kts`, and the section's heading must name its
+`versionCode`, or the release fails before building.
+
+The app reads those release notes, above their `---` line, for **What's new** (the installed
+version's) and the update offer (the offered version's); nothing is bundled in the APK.
+Editing a published release's notes on GitHub reaches the app at its next daily check; keep
+the `---` line, or the app shows no notes for that release.
+`ChangelogFormatTest` (`:core:model`, in the test command above) holds `CHANGELOG.md` to the
+shape both rely on; see the rules comment at the top of that file.
+
+`.github/workflows/check.yml` runs the unit tests and lint on every pull request and every
+push to `main`. Without the corpus it runs the clean-clone subset described under
+[Test](#test).
+
+Both workflows pin `ubuntu-24.04` and use `gradle/actions/setup-gradle@v6` with
+`cache-provider: basic`. The default, `enhanced`, loads a proprietary caching component
+under Gradle's separate terms of use; `basic` is the MIT-licensed provider over
+`actions/cache` and never loads it, so keep that line. The wrapper pins the
+distribution's SHA-256 (`distributionSha256Sum`), so a tampered or substituted download
+fails instead of building. When upgrading Gradle, update the URL and the checksum
+together, taking the checksum from `services.gradle.org`.
+
+D8 prints a run of `Expected stack map table for method with non-linear control flow`
+warnings about `libs/accessory-v2.6.4.jar` during dexing. They come from the vendor
+JAR's bytecode, cannot be fixed from this repository, and do not affect the build.

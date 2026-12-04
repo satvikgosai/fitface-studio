@@ -1479,6 +1479,30 @@ class EditorViewModelTest {
         assertEquals(listOf(13 to 0xFFFF0000.toInt()), repository.colors)
     }
 
+    /** Whatever was saving when a colour was released, a resize as much as a colour, it is saved after. */
+    @Test
+    fun aQuickColourReleasedWhileAnotherEditSavesIsSavedAfterIt() {
+        val teal = 0xFF75D8D6.toInt()
+        val red = 0xFFFF0000.toInt()
+        val resizable = widget(globalIndex = 1, x = 20, y = 20)
+            .copy(type = 13, colorArgb = teal, originalColorArgb = teal, resizeKind = WidgetResizeKind.RASTER)
+        val repository = FakeRepository(snapshot(listOf(resizable)))
+        val viewModel = EditorViewModel(repository, installer, DiagnosticsLog(), reporter())
+        viewModel.loadProject(1)
+        settle()
+        viewModel.selectWidget(1)
+
+        viewModel.resizeSelectedWidget(grow = true)
+        settle() // Parked: the resize is saving.
+        viewModel.setSelectedWidgetColor(red, 7L)
+        repository.releaseAll()
+        settle()
+
+        assertEquals(listOf(42 to 42), repository.resizes)
+        assertEquals(listOf(13 to red), repository.colors)
+        assertEquals(red, viewModel.state.value.snapshot?.widgets?.single()?.colorArgb)
+    }
+
     // ---------------------------------------------------------------------------
     // Harness
     // ---------------------------------------------------------------------------
@@ -1751,7 +1775,7 @@ class EditorViewModelTest {
         val resizes = mutableListOf<Pair<Int, Int>>()
 
         override suspend fun resizeWidget(styleName: String, globalIndex: Int, widgetType: Int, sequenceId: Int,
-            x: Int, y: Int, width: Int, height: Int, applyToAllStyles: Boolean): EditorSnapshot {
+            x: Int, y: Int, width: Int, height: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
             resizes += width to height
             if (!commitImmediately) gate.await()
             current = current.copy(widgets = current.widgets.map {

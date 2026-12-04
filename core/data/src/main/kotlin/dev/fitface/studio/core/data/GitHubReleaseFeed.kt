@@ -2,6 +2,8 @@ package dev.fitface.studio.core.data
 
 import dev.fitface.studio.core.model.AppRelease
 import dev.fitface.studio.core.model.AppVersion
+import dev.fitface.studio.core.model.Changelog
+import dev.fitface.studio.core.model.PublishedNotes
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -18,11 +20,11 @@ internal object GitHubReleaseFeed {
     /**
      * The endpoint. **`/releases`, never `/releases/latest`.**
      *
-     * `/releases/latest` returns **404** for this repository, because the release
-     * workflow publishes every build with `gh release create --prerelease` and that
-     * endpoint skips prereleases. Every release there is has ever been a prerelease, so
-     * the "obvious" endpoint reports that the app has no releases at all. Do not
-     * simplify this back.
+     * `/releases/latest` returns one release, and "What's new" needs the *installed*
+     * version's release as well as the newest: its notes come from its own release page.
+     * That endpoint also skips prereleases, and every release up to 0.3.1 was published as
+     * one (v0.1.0 still is), so it once reported that the app had no releases at all. Do
+     * not simplify this back.
      */
     const val Endpoint = "https://api.github.com/repos/satvikgosai/fitface-studio/releases?per_page=10"
 
@@ -41,15 +43,22 @@ internal object GitHubReleaseFeed {
      * element. The API happens to return newest-created first, but that is not a
      * contract and a re-cut tag would break it.
      */
-    fun newest(body: String): AppRelease? = parse(body).maxByOrNull(AppRelease::version)
+    fun newest(body: String): AppRelease? = newest(parse(body))
 
-    /** Every usable release in the feed, in no particular order. */
+    fun newest(releases: List<AppRelease>): AppRelease? = releases.maxByOrNull(AppRelease::version)
+
+    /**
+     * Every usable release in the feed, in no particular order, each with its own notes.
+     * The offer shows the offered release's; "What's new" caches the installed one's.
+     */
     fun parse(body: String): List<AppRelease> =
         json.decodeFromString<List<ReleaseDto>>(body).mapNotNull(::toRelease)
 
+    private val Day = Regex("""^\d{4}-\d{2}-\d{2}""")
+
     private fun toRelease(dto: ReleaseDto): AppRelease? {
-        // A draft is not published; a prerelease is the only kind this project ships, so
-        // filtering those out would leave nothing.
+        // A draft is not published. A prerelease is: older releases were all published as
+        // prereleases, and filtering them out would lose their notes and their updates.
         if (dto.draft) return null
         val version = AppVersion.parse(dto.tagName) ?: return null
         val asset = pickAsset(dto, version) ?: return null
@@ -60,6 +69,9 @@ internal object GitHubReleaseFeed {
             assetName = asset.name,
             assetUrl = asset.browserDownloadUrl,
             assetBytes = asset.size,
+            notes = Changelog.releaseNotes(dto.body)?.let { text ->
+                PublishedNotes(version, dto.publishedAt?.let { Day.find(it)?.value }, text)
+            },
         )
     }
 
@@ -87,6 +99,10 @@ internal data class ReleaseDto(
     @SerialName("tag_name") val tagName: String = "",
     val draft: Boolean = false,
     val prerelease: Boolean = false,
+    /** The release notes, Markdown. Only the part before `---` is read; see [Changelog.releaseNotes]. */
+    val body: String? = null,
+    /** ISO 8601; its day is shown beside the version in "What's new". */
+    @SerialName("published_at") val publishedAt: String? = null,
     val assets: List<AssetDto> = emptyList(),
 )
 

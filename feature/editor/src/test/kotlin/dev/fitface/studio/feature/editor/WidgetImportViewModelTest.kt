@@ -13,6 +13,7 @@ class WidgetImportViewModelTest {
     private val scope = TestScope(dispatcher)
     private val catalog = mockk<FaceCatalogRepository>(relaxed = true)
     private val repository = mockk<WatchFaceRepository>(relaxed = true)
+    private val activity = mockk<FaceActivityRepository>(relaxed = true)
     private val face = CatalogFace("one", "00008", "Donor", "", "app.one", "1", 1, 100,
         listOf(FaceStyleOption(0, "https://example.invalid/preview")))
     private val variant = EditorVariant("style0.bin", VariantKind.STYLE, 0)
@@ -33,7 +34,9 @@ class WidgetImportViewModelTest {
         coEvery { repository.inspectWidgetDonor(any()) } returns donor
         coEvery { repository.widgetDonorVariant("donor", "style0.bin") } returns WidgetDonorVariant(
         emptyList(), emptyList(), emptyMap(), frame(), emptyMap())
-        vm = WidgetImportViewModel(catalog, repository, DiagnosticsLog())
+        every { activity.lastUsed } returns kotlinx.coroutines.flow.flowOf(emptyMap())
+        every { repository.observeProjects() } returns kotlinx.coroutines.flow.flowOf(emptyList())
+        vm = WidgetImportViewModel(catalog, repository, DiagnosticsLog(), activity)
         vm.start(snapshot); settle()
     }
     @After fun cleanup() { vm.close(); settle(); Dispatchers.resetMain() }
@@ -50,6 +53,57 @@ class WidgetImportViewModelTest {
 
     private class CapacityError : Exception("capacity"), ContainerCapacityFailure {
         override val capacity = ContainerCapacity(4_000_000, 4_300_000)
+    }
+
+    private fun catalogFace(name: String, faceId: String, description: String = "") =
+        face.copy(productId = "p$faceId", faceId = faceId, name = name, description = description,
+            appId = "app.$faceId")
+
+    private fun restartWith(faces: List<CatalogFace>, lastUsed: Map<String, Long>, projects: List<ProjectSummary>) {
+        coEvery { catalog.cachedCatalog() } returns FaceCatalog(faces, faces.size)
+        every { activity.lastUsed } returns kotlinx.coroutines.flow.flowOf(lastUsed)
+        every { repository.observeProjects() } returns kotlinx.coroutines.flow.flowOf(projects)
+        vm.close(); settle()
+        vm.start(snapshot); settle()
+    }
+
+    @Test fun theFaceListOpensOnRecentWithTheFacesSomeoneUsedFirst() {
+        val faces = listOf(catalogFace("Zenith", "00112"), catalogFace("Aurora", "00022"),
+            catalogFace("Bold", "00030"))
+        val project = ProjectSummary(1, "a.apk", "fit3-catalog://p/1/0", "00022", "Aurora", 900,
+            updatedAtEpochMillis = 900)
+        restartWith(faces, mapOf("00030" to 500L), listOf(project))
+        assertEquals(CatalogSort.RECENT, vm.state.value.sort)
+        assertEquals(listOf("Aurora", "Bold", "Zenith"), vm.state.value.visibleFaces.map { it.name })
+        vm.reverseSort()
+        assertEquals(listOf("Zenith", "Bold", "Aurora"), vm.state.value.visibleFaces.map { it.name })
+        vm.setSort(CatalogSort.NAME)
+        assertFalse(vm.state.value.sortReversed)
+        assertEquals(listOf("Aurora", "Bold", "Zenith"), vm.state.value.visibleFaces.map { it.name })
+    }
+
+    @Test fun searchFindsWhatTheLibrarySearchFinds() {
+        restartWith(listOf(catalogFace("Zenith", "00112", "Northern lights"), catalogFace("Aurora", "00022")),
+            emptyMap(), emptyList())
+        vm.setQuery("northern")
+        assertEquals(listOf("Zenith"), vm.state.value.visibleFaces.map { it.name })
+        vm.setQuery("app.00022")
+        assertEquals(listOf("Aurora"), vm.state.value.visibleFaces.map { it.name })
+    }
+
+    @Test fun anUnreadableRecencyRecordKeepsTheStoreOrder() {
+        val faces = listOf(catalogFace("Zenith", "00112"), catalogFace("Aurora", "00022"))
+        coEvery { catalog.cachedCatalog() } returns FaceCatalog(faces, faces.size)
+        every { activity.lastUsed } returns kotlinx.coroutines.flow.flow { throw java.io.IOException("unreadable") }
+        vm.close(); settle()
+        vm.start(snapshot); settle()
+        assertNull(vm.state.value.error)
+        assertEquals(listOf("Zenith", "Aurora"), vm.state.value.visibleFaces.map { it.name })
+    }
+
+    @Test fun takingAFaceAsADonorRecordsItAsUsed() {
+        open()
+        coVerify(exactly = 1) { activity.recordUse("00008", any()) }
     }
 
     @Test fun clearingFailedPicksAlsoClearsTheCapacityRecoveryReason() {

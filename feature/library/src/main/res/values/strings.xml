@@ -24,28 +24,6 @@
     <!-- Catalogue grid -->
     <string name="library_catalogue_a11y">Watch face catalogue</string>
     <string name="library_search_placeholder">Search faces or number</string>
-    <string name="library_search_clear">Clear the search</string>
-    <string name="library_sort_label">Sort</string>
-    <!-- Sort chips, shared by both library pages so switching tabs does not reword them.
-         The selected one shows the direction it is in and reverses on a second tap; the
-         rest name the order they would put the list in. Two of the three say their
-         direction in words; the face number has no such pair, so it carries an arrow.
-         Both labels of a pair MUST stay the same number of characters: labelMedium is
-         monospace, so equal length is equal width, and that is what stops the chip
-         resizing when it is reversed and shoving the row sideways.
-         The row is also a width budget, and a tight one. "Face number" made it 318dp wide
-         against the 288dp a 320dp phone leaves inside the page insets, so the last chip was
-         cut off by the screen edge with its arrow — the half that says which way it sorts —
-         in the part that had scrolled out of sight. Eight characters is the bound every
-         label is under for that reason; LibrarySortRow has the arithmetic. -->
-    <string name="library_sort_newest">Newest</string>
-    <string name="library_sort_oldest">Oldest</string>
-    <string name="library_sort_name_az">Name A–Z</string>
-    <string name="library_sort_name_za">Name Z–A</string>
-    <string name="library_sort_number_asc">Number ↑</string>
-    <string name="library_sort_number_desc">Number ↓</string>
-    <!-- Only the label can say what a second tap does; the chip looks the same either way. -->
-    <string name="library_sort_reverse_a11y">Sorted by %1$s. Tap to reverse.</string>
     <string name="library_source_cached">Cached catalogue</string>
     <string name="library_source_live">Live catalogue</string>
     <string name="library_face_and_style_count">%1$d faces · %2$d styles</string>

@@ -11,12 +11,14 @@ import dev.fitface.studio.core.format.Fit3Apk
 import dev.fitface.studio.core.model.ALBUM_PHOTO_HEIGHT
 import dev.fitface.studio.core.model.ALBUM_PHOTO_WIDTH
 import dev.fitface.studio.core.model.AlbumPhoto
+import dev.fitface.studio.core.model.AlbumPhotoColours
 import dev.fitface.studio.core.model.CatalogFace
 import dev.fitface.studio.core.model.DownloadProgress
 import dev.fitface.studio.core.model.FaceCatalogRepository
 import dev.fitface.studio.core.model.ImageFit
 import dev.fitface.studio.core.model.ImagePlacement
 import dev.fitface.studio.core.model.KeptPhoto
+import dev.fitface.studio.core.model.MAX_ALBUM_PHOTO_BYTES
 import dev.fitface.studio.core.model.PhotoAlbum
 import dev.fitface.studio.core.model.PhotoAlbumRepository
 import dev.fitface.studio.core.model.PhotoAlbumRequest
@@ -286,10 +288,25 @@ class PhotoAlbumRepositoryImpl @Inject constructor(
     }
 
     /**
+     * The photo at the finest of [AlbumPhotoColours.steps] whose PNG fits in
+     * [MAX_ALBUM_PHOTO_BYTES], so the watch has the memory to decode it.
+     */
+    private fun png(argb: IntArray): ByteArray {
+        for (precision in AlbumPhotoColours.steps) {
+            val bytes = opaquePng(AlbumPhotoColours.reduced(argb, precision))
+            if (bytes.size <= MAX_ALBUM_PHOTO_BYTES) return bytes
+        }
+        throw WatchFaceException(
+            "This photo has too much fine detail for the watch's memory. Choose another, or zoom in on part of it.",
+            "album photo over $MAX_ALBUM_PHOTO_BYTES bytes at every precision",
+        )
+    }
+
+    /**
      * Opaque 8-bit RGB, which is what Android writes for a bitmap that says it has no alpha
      * and what the stock plugin sends.
      */
-    private fun png(argb: IntArray): ByteArray {
+    private fun opaquePng(argb: IntArray): ByteArray {
         val bitmap = Bitmap.createBitmap(ALBUM_PHOTO_WIDTH, ALBUM_PHOTO_HEIGHT, Bitmap.Config.ARGB_8888)
         try {
             bitmap.setPixels(argb, 0, ALBUM_PHOTO_WIDTH, 0, 0, ALBUM_PHOTO_WIDTH, ALBUM_PHOTO_HEIGHT)

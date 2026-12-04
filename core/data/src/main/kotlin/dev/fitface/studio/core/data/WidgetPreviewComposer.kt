@@ -109,7 +109,10 @@ internal object WidgetPreviewComposer {
                         val x2 = f.signed(0x1C); val y2 = f.signed(0x1E)
                         val width = abs(x2 - x1) + pad * 2 + 1
                         val height = abs(y2 - y1) + pad * 2 + 1
-                        dx = -pad; dy = -pad
+                        // Placed from the endpoints, not the guide's box: a straight Rule's box
+                        // already starts half its thickness above or left of the line.
+                        dx = minOf(x1, x2) - pad - (guide.x + guide.drawOffsetX)
+                        dy = minOf(y1, y2) - pad - (guide.y + guide.drawOffsetY)
                         if (width > 1024 || height > 1024) null else {
                             val ax = (x1 - minOf(x1, x2) + pad).toDouble()
                             val ay = (y1 - minOf(y1, y2) + pad).toDouble()

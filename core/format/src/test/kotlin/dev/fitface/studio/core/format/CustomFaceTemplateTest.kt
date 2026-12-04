@@ -88,7 +88,9 @@ class CustomFaceTemplateTest {
     /** A face that is not the one the recipe was written for is refused, not mangled. */
     @Test
     fun anyOtherShapeIsRefused() {
-        val error = runCatching { CustomFaceTemplate.strip(face("00106")) }.exceptionOrNull()
+        // Loaded first: without the corpus its skip must not be caught as the refusal.
+        val other = face("00106")
+        val error = runCatching { CustomFaceTemplate.strip(other) }.exceptionOrNull()
         assertTrue("got $error", error is Fit3TemplateMismatchException)
     }
 }

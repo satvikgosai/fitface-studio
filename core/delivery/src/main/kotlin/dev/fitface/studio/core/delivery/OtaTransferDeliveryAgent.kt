@@ -1,5 +1,6 @@
 package dev.fitface.studio.core.delivery
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -423,7 +424,11 @@ class OtaTransferDeliveryAgent(context: Context) :
      * `BluetoothDevice.isConnected` is a hidden API and the adapter only reports
      * connections for GATT, so a watch holding a classic link alone can be missing from
      * this. That is why it is the fallback and not the first test.
+     *
+     * Lint's MissingPermission is suppressed because `runCatching` handles the
+     * SecurityException it asks for: without the permission, the set is empty.
      */
+    @SuppressLint("MissingPermission")
     private fun connectedAddresses(): Set<String> = runCatching {
         appContext.getSystemService(BluetoothManager::class.java)
             ?.getConnectedDevices(BluetoothProfile.GATT)
@@ -431,7 +436,11 @@ class OtaTransferDeliveryAgent(context: Context) :
             ?.mapTo(mutableSetOf()) { address -> address.uppercase(Locale.US) }
     }.getOrNull().orEmpty()
 
-    /** Reading a bonded device's name is permission-guarded and can throw per device. */
+    /**
+     * Reading a bonded device's name is permission-guarded and can throw per device;
+     * `runCatching` turns that into no name, so lint's MissingPermission is suppressed.
+     */
+    @SuppressLint("MissingPermission")
     private fun deviceName(device: BluetoothDevice): String =
         runCatching { device.name.orEmpty() }.getOrDefault("")
 

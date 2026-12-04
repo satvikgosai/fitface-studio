@@ -11,6 +11,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.fitface.studio.core.data.FaceActivityRepositoryImpl
 import dev.fitface.studio.core.data.WatchFaceRepositoryImpl
 import dev.fitface.studio.core.data.FaceCatalogRepositoryImpl
 import dev.fitface.studio.core.data.PhotoAlbumRepositoryImpl
@@ -18,6 +19,7 @@ import dev.fitface.studio.core.data.PluginPhotoClockSource
 import dev.fitface.studio.core.data.db.FitFaceDatabase
 import dev.fitface.studio.core.data.db.ProjectDao
 import dev.fitface.studio.core.model.DiagnosticsLog
+import dev.fitface.studio.core.model.FaceActivityRepository
 import dev.fitface.studio.core.model.FacePackage
 import dev.fitface.studio.core.model.PhotoAlbumRepository
 import dev.fitface.studio.core.model.PhotoClockSource
@@ -40,6 +42,12 @@ abstract class RepositoryModule {
     abstract fun bindFaceCatalogRepository(
         implementation: FaceCatalogRepositoryImpl,
     ): FaceCatalogRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindFaceActivityRepository(
+        implementation: FaceActivityRepositoryImpl,
+    ): FaceActivityRepository
 
     @Binds
     @Singleton

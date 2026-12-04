@@ -21,7 +21,41 @@ How to write this changelog
   Detailed causes and safeguards belong in the canonical reference, linked from
   [docs/README.md](docs/README.md).
 - The initial release is one line.
+- The release workflow publishes a version's section as its release notes, and the app shows
+  those under **What's new** and in the update offer. Both read `Fixed:`/`Added:` labels and
+  flat `- ` bullets wrapped with a two-space indent; `ChangelogFormatTest` fails a change
+  that strays from that.
 -->
+
+## 0.3.2 (code `32`) — 2026-12-04
+
+Fixed:
+
+- A line moved past the top or bottom of the face could make the watch restart. Lines now
+  stop at the edge, and **Install** warns about one that sticks out.
+- A detailed photo could make the watch restart when sent to the Photos face. Photos are now
+  sent smaller.
+- Opening **Check for update** again after a download offers **Install** straight away,
+  instead of **Download** and a moment of downloading.
+- On Android 14 and older, the 61st change to a face in one sitting could fail. Edits now
+  keep working however many you make.
+- **Recent↓** on **Watch faces** puts the faces you last worked on first, instead of the
+  ones the store published last.
+- A colour chosen on the Canvas **Colour** page while another change was still saving, such
+  as an **Undo**, was lost. It is now saved once that change is done.
+
+Added:
+
+- **Install** warns when a style may have too many pictures for the watch to show.
+- Choosing a face to import a widget or background from has the same search and sort as
+  **Watch faces**, starting with the faces you used most recently.
+- **What's new** shows what the installed version changed, once after the app updates and
+  again from **About this app**. **Check for update** shows what the new version changes
+  before you download it.
+- The menu says **Update available** when a new version is out, with a red dot until you
+  have looked at it. The app checks once a day.
+- Several selected widgets can now be made larger or smaller, rotated and recoloured
+  together. Swipe right under the selection for **Colour**.
 
 ## 0.3.1 (code `31`) — 2026-11-24
 
@@ -223,6 +257,8 @@ Added:
 
 - A menu in the header of both screens, holding **Report a problem**, **About this app**
   and **Check for update**.
+- A crash in the previous run tints the header menu and its report entry instead of
+  replacing the button; a screen reader still announces it as **Report crash**.
 - **Check for update** finds a newer release, tells you the size, downloads it and
   installs it. It keeps going if you close the dialog, and stops if the new build was
   signed with a different key — installing that would mean uninstalling first, which
@@ -256,13 +292,8 @@ Fixed:
 - Rows in the widget list no longer wrap the word "frames" onto a line of its own.
 - Small grey text — section headings, the record line under each widget, a project's age
   — was too faint, and worse in light mode. All of it is brighter.
-
-Changed:
-
 - The **Report a problem** note says what the report contains and stops there. It used to
   list what it leaves out, which read as though the app were holding that back.
-- A crash in the previous run tints the header menu and its report entry instead of
-  replacing the button; a screen reader still announces it as **Report crash**.
 - The list of watch faces is kept for a week instead of half a day. **Refresh** on the
   Watch faces tab still fetches the latest whenever you want.
 

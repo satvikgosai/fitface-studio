@@ -215,6 +215,32 @@ const val WATCH_CONTAINER_BYTE_CEILING: Int = 4 * 1024 * 1024
  */
 const val WATCH_MAX_STYLES: Int = 10
 
+/**
+ * A Rule a watch is not known to survive drawing where it is, in [variant]: flat with its
+ * thickness past the top or bottom of the face, or [upright] and past any edge.
+ * [reading] names what it shows, where that is known.
+ */
+data class LinePastEdge(val variant: String, val globalIndex: Int, val upright: Boolean, val reading: String?)
+
+/**
+ * The most picture memory any Samsung style holds, `00015`'s first: a face at or below it is one
+ * the catalogue proves a watch draws. Measured by `PictureMemory.residentBytes`.
+ */
+const val WATCH_PICTURE_MEMORY_PROVEN_BYTES: Int = 725_188
+
+/**
+ * The picture memory Install warns above: 800 KB, a margin past [WATCH_PICTURE_MEMORY_PROVEN_BYTES]
+ * taken on purpose. Nothing heavier than `00015` has been sent to a watch (a 2026-11 census of every
+ * face on hand found none), so the margin is a chosen risk, not a measured one.
+ */
+const val WATCH_PICTURE_MEMORY_WARN_BYTES: Int = 800 * 1024
+
+/** [variant]'s widgets hold [bytes] of pictures in the watch's memory, past [WATCH_PICTURE_MEMORY_WARN_BYTES]. */
+data class HeavyPictures(val variant: String, val bytes: Long)
+
+/** Picture memory in kilobytes, the unit it is compared in, e.g. `1,120 KB`. */
+fun kilobytes(bytes: Long): String = String.format(java.util.Locale.US, "%,d KB", (bytes + 512) / 1024)
+
 /** Container sizes in the unit the watch's limit is quoted in, e.g. `4.16 MiB`. */
 fun mebibytes(bytes: Int): String =
     String.format(java.util.Locale.US, "%.2f MiB", bytes / (1024.0 * 1024.0))
@@ -339,6 +365,21 @@ data class CatalogFace(
 ) {
     /** Numeric face id, used for sorting. Always parseable: the id is five digits. */
     val faceNumber: Int get() = faceId.toIntOrNull() ?: Int.MAX_VALUE
+
+    /**
+     * Whether a search for [query] should show this face.
+     *
+     * One predicate for every page that lists catalogue faces, so a face the library finds is
+     * a face the import page finds. A blank query matches everything.
+     */
+    fun matches(query: String): Boolean {
+        val needle = query.trim()
+        if (needle.isEmpty()) return true
+        return name.contains(needle, ignoreCase = true) ||
+            description.contains(needle, ignoreCase = true) ||
+            faceId.contains(needle) ||
+            appId.contains(needle, ignoreCase = true)
+    }
 }
 
 data class FaceCatalog(
@@ -350,30 +391,43 @@ data class FaceCatalog(
 )
 
 /**
- * How the catalogue grid is ordered.
+ * How a list of catalogue faces is ordered: the library's grid and the import page's.
  *
- * The labels are **not** here. They used to be, as a `label` property, which made them the
- * only user-facing copy in the app outside a `strings.xml` — and a reversible sort needs two
- * labels per entry, in the reader's language. `:core:model` has no resources, so the wording
- * belongs to the screen that draws the chips.
+ * The labels are **not** here. `:core:model` has no resources, and a reversible sort needs two
+ * labels per entry in the reader's language, so the wording belongs to `:core:ui`'s sort row.
  */
 enum class CatalogSort {
+    /** The faces this person used most recently first; see [FaceRecency]. */
     RECENT,
     NAME,
     NUMBER,
     ;
 
     /**
-     * @param reversed flips the order this entry names. `RECENT` reversed is oldest first,
-     *   which means genuinely reversing the catalogue's own order — unreversed it is a no-op
-     *   because the store already serves newest first, and reading that as "nothing to do"
-     *   in both directions is what would leave the chip inert.
+     * @param reversed flips the order this entry names.
+     * @param lastUsed `faceId` to when that face was last used, from [FaceRecency.of]. Only
+     *   [RECENT] reads it. Faces used most recently lead; faces never used follow in the order
+     *   the store served them, which is newest published first, so a fresh install looks as
+     *   it did before anything was recorded. Reversed is that whole order backwards: the
+     *   store order is a total order, so reversing the comparator and reversing the list are
+     *   the same thing here, and the chip is never inert.
      */
-    fun apply(faces: List<CatalogFace>, reversed: Boolean = false): List<CatalogFace> =
+    fun apply(
+        faces: List<CatalogFace>,
+        reversed: Boolean = false,
+        lastUsed: Map<String, Long> = emptyMap(),
+    ): List<CatalogFace> =
         when (this) {
-            // Not `sortedWith(...)`: there is no key to sort on, only the order it arrived
-            // in, so the reversal is of the list itself.
-            RECENT -> if (reversed) faces.reversed() else faces
+            RECENT -> {
+                val ordered = faces.withIndex()
+                    .sortedWith(
+                        compareByDescending<IndexedValue<CatalogFace>> {
+                            lastUsed[it.value.faceId] ?: Long.MIN_VALUE
+                        }.thenBy { it.index },
+                    )
+                    .map { it.value }
+                if (reversed) ordered.reversed() else ordered
+            }
             // Only the *name* comparator is reversed, and the tiebreak is appended after.
             // Reversing the whole thing — or the sorted list — would flip the tiebreak with
             // it, so two faces sharing a name would swap places for a reason nothing on
@@ -387,6 +441,25 @@ enum class CatalogSort {
                 compareBy(CatalogFace::faceNumber).maybeReversed(reversed),
             )
         }
+}
+
+/**
+ * When someone last used each catalogue face, for [CatalogSort.RECENT].
+ *
+ * A face counts as used when it was taken as an import donor (recorded by
+ * [FaceActivityRepository]) or when a project on it was created, opened or edited (read from
+ * the project's own times, which already record exactly that). Merely opening a face's sheet
+ * to look at it does not count: the grid would reshuffle behind the sheet as it closed.
+ */
+object FaceRecency {
+    fun of(recorded: Map<String, Long>, projects: List<ProjectSummary>): Map<String, Long> {
+        val latest = HashMap(recorded)
+        for (project in projects) {
+            val time = maxOf(project.updatedAtEpochMillis, project.importedAtEpochMillis)
+            latest.merge(project.faceId, time, ::maxOf)
+        }
+        return latest
+    }
 }
 
 /** How the projects list is ordered. Labels live with the screen, as for [CatalogSort]. */
@@ -727,6 +800,14 @@ data class WidgetGuide(
      */
     val drawOffsetX: Int = 0,
     val drawOffsetY: Int = 0,
+    /**
+     * No part of this widget may be moved past the face's left or right ([mustStayOnFaceX])
+     * or top or bottom ([mustStayOnFaceY]) edge, where every other widget may hang partly off.
+     * Set for straight Rules: a flat one whose thickness reached above the face boot-looped a
+     * watch, and an upright one has never been tried. See `RuleEdges`.
+     */
+    val mustStayOnFaceX: Boolean = false,
+    val mustStayOnFaceY: Boolean = false,
     val category: WidgetCategory = WidgetCategory.forWidgetType(type),
     /** Frames a Sprite indexes, from its `+0x20` count. Null for every other type. */
     val frameCount: Int? = null,
@@ -1018,6 +1099,10 @@ data class EditorSnapshot(
     val deliveryRefusals: List<String> = emptyList(),
     /** Styles, and the always-on display, with no widgets: sendable, but say so first. */
     val emptyVariants: List<String> = emptyList(),
+    /** Straight lines past the face a watch is not known to survive: sendable, but say so first. */
+    val linesPastEdge: List<LinePastEdge> = emptyList(),
+    /** Styles, and the always-on display, holding more pictures than any Samsung face: sendable, but say so first. */
+    val heavyPictures: List<HeavyPictures> = emptyList(),
     val isDirty: Boolean,
     /** What Undo would take back, or null when there is nothing to undo. */
     val undoKind: EditKind? = null,
@@ -1526,7 +1611,9 @@ interface WatchFaceRepository {
         x: Int, y: Int, destination: Int): EditorSnapshot = throw UnsupportedOperationException("Widget arrangement is unavailable")
 
     suspend fun rotateWidget(styleName: String, globalIndex: Int, sequenceId: Int,
-        x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean): EditorSnapshot =
+        x: Int, y: Int, angleTenths: Int, applyToAllStyles: Boolean,
+        /** Edits sharing a group in a row are one undo step: a set turned together. */
+        group: Long? = null): EditorSnapshot =
         throw UnsupportedOperationException("Widget rotation is unavailable")
 
     suspend fun resizeBackground(width: Int, height: Int): EditorSnapshot
@@ -1550,6 +1637,8 @@ interface WatchFaceRepository {
         width: Int,
         height: Int,
         applyToAllStyles: Boolean,
+        /** Edits sharing a group in a row are one undo step: a set resized together. */
+        group: Long? = null,
     ): EditorSnapshot
 
     /**
@@ -1642,6 +1731,19 @@ interface FaceCatalogRepository {
         styleId: Int,
         onProgress: (DownloadProgress) -> Unit = {},
     ): FacePackage
+}
+
+/**
+ * Uses of catalogue faces that leave no project behind — today, taking a face as an import
+ * donor. Project times cover the rest; [FaceRecency] joins the two.
+ *
+ * Private to the phone and never written into diagnostics.
+ */
+interface FaceActivityRepository {
+    /** `faceId` to the last time it was used, in epoch milliseconds. */
+    val lastUsed: Flow<Map<String, Long>>
+
+    suspend fun recordUse(faceId: String, atEpochMillis: Long = System.currentTimeMillis())
 }
 
 private fun ByteArray.sha256(): String =

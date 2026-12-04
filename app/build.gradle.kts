@@ -52,8 +52,8 @@ android {
         applicationId = "dev.fitface.studio"
         minSdk = 28
         targetSdk = 36
-        versionCode = 31
-        versionName = "0.3.1"
+        versionCode = 32
+        versionName = "0.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -79,6 +79,13 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+
+    // Lint the library modules too, from this one task. Without it `:app:lintDebug` saw
+    // only this module, and a call that needs a newer Android than minSdk (a List's
+    // removeFirst(), for one) shipped from :core:data.
+    lint {
+        checkDependencies = true
     }
 }
 

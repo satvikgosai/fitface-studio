@@ -2,6 +2,7 @@ package dev.fitface.studio.core.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -163,8 +165,54 @@ class AppMenuActionTest {
         assertTrue("\"$menuLabel\" is showing as a menu entry", !entryExists(menuLabel))
     }
 
+    /**
+     * A published update renames the entry **Update available** until it is installed, and
+     * dots the button and the entry (announced in the button's label) until the dialog has
+     * offered it. The entry's dot follows its words, not the menu's far edge; the button
+     * neither resizes nor moves.
+     */
+    @Test
+    fun anUpdateRenamesTheEntryAndDotsItUntilOffered() {
+        var mark by mutableStateOf(UpdateMark())
+        setMenu {
+            CompositionLocalProvider(LocalUpdateMark provides mark) {
+                AppMenuAction(onReportProblem = {}, onAbout = {}, onCheckForUpdate = {})
+            }
+        }
+        val plain = compose.onNodeWithContentDescription(menuLabel).fetchSemanticsNode()
+
+        mark = UpdateMark(available = true, new = true)
+        compose.waitForIdle()
+        val marked = compose.onNodeWithContentDescription("$menuLabel, update available").fetchSemanticsNode()
+        assertEquals("the dot resized the control", plain.size, marked.size)
+        assertEquals("the dot moved the control", plain.positionInRoot, marked.positionInRoot)
+        compose.onNodeWithContentDescription("$menuLabel, update available").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(AVAILABLE).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithTextOrEmpty(updateLabel).isEmpty())
+        val words = compose.onNodeWithText(AVAILABLE, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val dot = compose.onNodeWithContentDescription(NEW, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val gap = with(compose.density) { (dot.left - words.right).toDp() }
+        assertTrue("the dot is $gap from the words", gap >= 0.dp && gap <= 8.dp)
+
+        // Offered: the dots go, the wording stays.
+        mark = UpdateMark(available = true, new = false)
+        compose.waitForIdle()
+        compose.onNodeWithText(AVAILABLE).assertIsDisplayed()
+        compose.onNodeWithContentDescription(NEW, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription(menuLabel).assertIsDisplayed()
+
+        // Installed.
+        mark = UpdateMark()
+        compose.waitForIdle()
+        compose.onNodeWithText(updateLabel).assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithTextOrEmpty(AVAILABLE).isEmpty())
+    }
+
     private companion object {
         const val CRASH_LABEL = "Report crash"
+        const val AVAILABLE = "Update available"
+        const val NEW = "New"
     }
 }
 

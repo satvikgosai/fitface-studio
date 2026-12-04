@@ -232,12 +232,28 @@ private fun DonorFacesPage(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            // One list, in catalogue order. A chip that split it in two made the reader
-            // choose a haystack before they had seen a needle, and the badge on each card
-            // already says which ones cost a download.
-            OutlinedTextField(state.query, viewModel::setQuery, Modifier.fillMaxWidth(),
-                singleLine = true, enabled = !state.busy,
-                label = { Text(stringResource(R.string.widget_import_search)) })
+            // One list, searched and sorted with the library's own controls, so the faces
+            // read the same here as on Watch faces. No chip splits it in two: that made the
+            // reader choose a haystack before they had seen a needle, and the badge on each
+            // card already says which ones cost a download.
+            Column {
+                FitSearchField(
+                    value = state.query,
+                    onValueChange = viewModel::setQuery,
+                    placeholder = stringResource(R.string.widget_import_search),
+                    enabled = !state.busy,
+                )
+                FitSortRow(
+                    options = CatalogSort.entries,
+                    selected = state.sort,
+                    reversed = state.sortReversed,
+                    enabled = !state.busy,
+                    kind = CatalogSort::importKind,
+                    onSelect = viewModel::setSort,
+                    onReverse = viewModel::reverseSort,
+                    modifier = Modifier.padding(top = 11.dp, bottom = 3.dp),
+                )
+            }
         }
         if (faces.isEmpty() && !state.busy) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -262,6 +278,13 @@ private fun DonorFacesPage(
             )
         }
     }
+}
+
+/** Which shared order a catalogue sort is; the library maps it the same way. */
+private fun CatalogSort.importKind(): FitSort = when (this) {
+    CatalogSort.RECENT -> FitSort.RECENT
+    CatalogSort.NAME -> FitSort.NAME
+    CatalogSort.NUMBER -> FitSort.NUMBER
 }
 
 @Composable

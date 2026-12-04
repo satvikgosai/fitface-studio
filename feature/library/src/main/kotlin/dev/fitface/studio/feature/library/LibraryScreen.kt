@@ -556,7 +556,7 @@ private fun WatchFaceGrid(
                 // — and re-sorting a list conflicts with a refresh no more than opening the
                 // sheet does.
                 sortEnabled = state.canSelectFace,
-                sortLabel = { option, reversed -> catalogSortLabel(option, reversed) },
+                sortKind = CatalogSort::kind,
                 onSort = onSort,
                 onReverseSort = onReverseSort,
                 sourceLabel = stringResource(
@@ -1119,7 +1119,7 @@ private fun ProjectsList(
                     sort = state.projectSort,
                     sortReversed = state.projectSortReversed,
                     sortEnabled = true,
-                    sortLabel = { option, reversed -> projectSortLabel(option, reversed) },
+                    sortKind = ProjectSort::kind,
                     onSort = onSort,
                     onReverseSort = onReverseSort,
                     sourceLabel = stringResource(R.string.library_projects_saved),

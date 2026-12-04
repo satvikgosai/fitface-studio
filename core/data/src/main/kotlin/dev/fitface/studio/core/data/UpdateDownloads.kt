@@ -98,7 +98,7 @@ internal class UpdateDownloads @Inject constructor(
         // 36 MiB went on arriving.
         val job = currentCoroutineContext()[Job]
         val target = File(updatesDirectory(), release.assetName)
-        if (target.isFile && target.length() == release.assetBytes) {
+        if (isComplete(release)) {
             onProgress(DownloadProgress(release.assetBytes, release.assetBytes))
             return target
         }
@@ -207,6 +207,14 @@ internal class UpdateDownloads @Inject constructor(
     }
 
     fun fileFor(release: AppRelease): File = File(updatesDirectory(), release.assetName)
+
+    /**
+     * Whether [release] has been downloaded in full. Only a whole file is ever renamed into
+     * place, so its declared size is enough: [download] reuses it, and the offer skips to
+     * Install for it.
+     */
+    fun isComplete(release: AppRelease): Boolean =
+        fileFor(release).let { it.isFile && it.length() == release.assetBytes }
 
     private fun updatesDirectory(): File =
         File(context.filesDir, UpdatesDirectory).apply { mkdirs() }

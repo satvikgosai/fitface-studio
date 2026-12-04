@@ -72,14 +72,32 @@ internal fun RotationStepButton(
     modifier: Modifier = Modifier,
 ) {
     val next = nextWidgetRotation(widget, clockwise)
-    FitIconButton(
-        glyph = if (clockwise) "↻" else "↺",
+    RotationStepGlyph(
+        clockwise = clockwise,
         contentDescription = stringResource(
             if (clockwise) R.string.editor_rotation_right else R.string.editor_rotation_left,
         ),
+        enabled = enabled && next != null,
         onClick = { next?.let(onRotate) },
         modifier = modifier,
-        enabled = enabled && next != null,
+    )
+}
+
+/** The rotate button itself, for a caller that works out the step: the set tray. */
+@Composable
+internal fun RotationStepGlyph(
+    clockwise: Boolean,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FitIconButton(
+        glyph = if (clockwise) "↻" else "↺",
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
     )
 }
 

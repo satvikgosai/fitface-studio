@@ -2,6 +2,12 @@ package dev.fitface.studio.core.data
 
 import android.content.Context
 import android.content.Intent
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.fitface.studio.core.model.AppRelease
 import dev.fitface.studio.core.model.AppUpdateState
@@ -9,6 +15,8 @@ import dev.fitface.studio.core.model.AppVersion
 import dev.fitface.studio.core.model.DiagnosticsLog
 import dev.fitface.studio.core.model.DownloadProgress
 import dev.fitface.studio.core.model.UpdateBlocker
+import dev.fitface.studio.core.model.UpdateNotice
+import dev.fitface.studio.core.model.UpdateSchedule
 import dev.fitface.studio.core.model.WatchFaceException
 import java.io.File
 import javax.inject.Inject
@@ -27,8 +35,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val Context.updatePreferences by preferencesDataStore(
+    name = "app_update",
+    // When the last check ran and what it found: an unreadable file starts again empty, which
+    // only brings the next daily check forward, rather than failing every check.
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+private val LastCheckKey = longPreferencesKey("last_check_millis")
+private val NewestKey = stringPreferencesKey("newest_version")
+private val SeenKey = stringPreferencesKey("seen_version")
 
 /**
  * Whether a newer build has been published, and getting it installed.
@@ -43,9 +63,12 @@ import kotlinx.coroutines.withContext
  * survive opening a face in the editor. In a `viewModelScope` it would be cancelled the
  * moment the nav entry it belonged to went away.
  *
- * Nothing here runs on its own. There is no launch-time poll and no background job: the
- * network is touched when, and only when, someone taps *Check for update*. That keeps
- * the app off the network at startup and well inside GitHub's unauthenticated rate limit.
+ * One thing runs on its own: [checkDaily], at most once a day when the app opens, which
+ * reads the same feed for the menu ([notice]) and never moves the dialog's [state]. Every
+ * read of the feed also hands it to [WhatsNewRepository], which keeps the installed
+ * version's notes from it.
+ * Anything more — a download, an install — waits for someone to tap *Check for update*.
+ * A day apart keeps the app well inside GitHub's unauthenticated rate limit.
  */
 @Singleton
 // The constructor is internal because the three collaborators are: they are this
@@ -55,11 +78,17 @@ class AppUpdater @Inject internal constructor(
     private val downloads: UpdateDownloads,
     private val installer: UpdateInstaller,
     private val diagnostics: DiagnosticsLog,
+    private val whatsNew: WhatsNewRepository,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val mutableState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state: StateFlow<AppUpdateState> = mutableState.asStateFlow()
+
+    private val mutableNotice = MutableStateFlow<UpdateNotice?>(null)
+
+    /** A newer release found by either check, for the app menu; null when there is none. */
+    val notice: StateFlow<UpdateNotice?> = mutableNotice.asStateFlow()
 
     /**
      * The system's install confirmation, for an Activity to launch.
@@ -124,16 +153,26 @@ class AppUpdater @Inject internal constructor(
         val installed = requireNotNull(context.installedIdentity()) {
             "the package manager cannot describe this app"
         }
-        val newest = withContext(Dispatchers.IO) {
-            GitHubReleaseFeed.newest(downloads.fetchFeed())
-        }
         val current = AppVersion.parse(installed.versionName)
+        val releases = withContext(Dispatchers.IO) { GitHubReleaseFeed.parse(downloads.fetchFeed()) }
+        val newest = GitHubReleaseFeed.newest(releases)
         // Kept only if it is the release about to be offered. Keeping "the newest release"
         // outright would keep the 36 MiB file for ever once its update was installed:
         // newest would then equal installed, and the sweep would spare the very file it
         // exists to remove.
         val offered = newest?.takeIf { candidate -> current != null && candidate.version > current }
         currentCoroutineContext().ensureActive()
+        // The dialog is about to offer this, so the menu's dot has done its job. The entry
+        // keeps saying "Update available" until it is installed. Only bookkeeping: a write
+        // that fails is logged, and the dialog still says what the feed held.
+        try {
+            remember(newest?.version, current, seen = offered?.version)
+            whatsNew.remember(releases)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnostics.warn(TAG, "update check could not record what it found", error.message)
+        }
         downloads.forgetStale(keep = offered)
         diagnostics.info(
             TAG,
@@ -152,16 +191,88 @@ class AppUpdater @Inject internal constructor(
                 "This app could not read its own version, so there is nothing to compare.",
                 "unparseable installed versionName=${installed.versionName}",
             )
-            newest.version > current -> AppUpdateState.Available(
-                release = newest,
-                installedVersion = installed.label,
-                installBlockedUpFront = !installer.canInstallPackages(),
-            )
+            newest.version > current -> offer(newest, installed.label)
             // Equal, or the installed build is ahead of anything published — a local
             // build. Never offer the older one: it cannot install over this and the only
             // way through deletes every saved project.
             else -> AppUpdateState.UpToDate(installed.label)
         })
+    }
+
+    /**
+     * Checks the feed for the menu's dot, if the last check is a day old, and otherwise
+     * shows what that check found. Quiet: a failure is logged and the dot stays as it was,
+     * and the dialog's [state] is never touched, so this cannot interrupt a check, download
+     * or install someone started.
+     */
+    fun checkDaily() {
+        scope.launch {
+            try {
+                val installed = AppVersion.parse(context.installedIdentity()?.versionName) ?: return@launch
+                val stored = context.updatePreferences.data.first()
+                // Straight away, not a day later, after an update: the new version's notes
+                // are in the same feed, and "What's new" waits for them.
+                val due = UpdateSchedule.isDue(stored[LastCheckKey], System.currentTimeMillis()) ||
+                    whatsNew.needsNotes()
+                val newest = if (due) {
+                    val releases = GitHubReleaseFeed.parse(downloads.fetchFeed())
+                    GitHubReleaseFeed.newest(releases)?.version.also { found ->
+                        diagnostics.info(TAG, "daily update check installed=${installed.raw} newest=${found?.raw}")
+                        remember(found, installed, seen = null)
+                        whatsNew.remember(releases)
+                    }
+                } else {
+                    AppVersion.parse(stored[NewestKey])
+                }
+                mutableNotice.value = UpdateSchedule.notice(newest, installed, AppVersion.parse(stored[SeenKey]))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                diagnostics.warn(
+                    TAG,
+                    "daily update check failed",
+                    (error as? WatchFaceException)?.technicalDetail ?: error.message,
+                )
+            }
+        }
+    }
+
+    /**
+     * Records what a check found and when, and updates [notice]. [seen] is the version the
+     * dialog is offering, if it is offering one.
+     */
+    private suspend fun remember(newest: AppVersion?, installed: AppVersion?, seen: AppVersion?) {
+        val preferences = context.updatePreferences.edit { stored ->
+            stored[LastCheckKey] = System.currentTimeMillis()
+            if (newest == null) stored.remove(NewestKey) else stored[NewestKey] = newest.raw
+            if (seen != null) stored[SeenKey] = seen.raw
+        }
+        mutableNotice.value = UpdateSchedule.notice(newest, installed, AppVersion.parse(preferences[SeenKey]))
+    }
+
+    /**
+     * The offer for [release]: **Download**, or straight to **Install** when an earlier visit
+     * to this dialog already downloaded it. Without that, reopening the dialog offered the
+     * download again, and tapping it flashed the download screen while the finished file
+     * was found and checked.
+     */
+    // Internal for AppUpdaterTest; nothing outside this class calls it.
+    internal suspend fun offer(release: AppRelease, installedLabel: String): AppUpdateState {
+        if (!downloads.isComplete(release)) {
+            return AppUpdateState.Available(
+                release = release,
+                installedVersion = installedLabel,
+                installBlockedUpFront = !installer.canInstallPackages(),
+            )
+        }
+        val blocker = withContext(Dispatchers.IO) { inspect(release, downloads.fileFor(release).absolutePath) }
+        return when {
+            blocker != null -> AppUpdateState.Blocked(release, blocker)
+            // The same refusal install() would reach, with the same way out: the permission
+            // screen, after which recheckInstallPermission() offers Install.
+            !installer.canInstallPackages() -> AppUpdateState.Blocked(release, UpdateBlocker.INSTALL_NOT_PERMITTED)
+            else -> AppUpdateState.ReadyToInstall(release)
+        }
     }
 
     fun download() {

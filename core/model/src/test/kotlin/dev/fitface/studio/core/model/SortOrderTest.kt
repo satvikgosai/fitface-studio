@@ -7,16 +7,74 @@ import org.junit.Test
 
 class SortOrderTest {
     @Test
-    fun newestIsWhateverOrderTheCatalogueServed() {
+    fun withNothingUsedRecentIsTheOrderTheCatalogueServed() {
+        // A fresh install has used nothing, and must look exactly as it did before recency
+        // was recorded: the store's own order, newest published first.
         assertEquals(catalogue, CatalogSort.RECENT.apply(catalogue))
     }
 
     @Test
-    fun newestReversedIsNotANoOp() {
-        // The whole point of the reversible chip. `RECENT` has no key to sort on — the
-        // store already serves newest first — so reading "nothing to do" in both
-        // directions would leave the chip inert with no way to tell.
+    fun recentReversedIsNotANoOp() {
+        // The whole point of the reversible chip. With nothing used the order has no key but
+        // the store's, so reading "nothing to do" in both directions would leave the chip
+        // inert with no way to tell.
         assertEquals(catalogue.reversed(), CatalogSort.RECENT.apply(catalogue, reversed = true))
+    }
+
+    @Test
+    fun usedFacesLeadMostRecentFirstAndTheRestKeepStoreOrder() {
+        val lastUsed = mapOf("00030" to 100L, "00001" to 500L)
+        assertEquals(
+            listOf("aurora dusk", "Bold", "Zenith", "Aurora"),
+            CatalogSort.RECENT.apply(catalogue, lastUsed = lastUsed).map(CatalogFace::name),
+        )
+        assertEquals(
+            listOf("Aurora", "Zenith", "Bold", "aurora dusk"),
+            CatalogSort.RECENT.apply(catalogue, reversed = true, lastUsed = lastUsed)
+                .map(CatalogFace::name),
+        )
+    }
+
+    @Test
+    fun facesUsedAtTheSameMomentKeepStoreOrder() {
+        val lastUsed = catalogue.associate { it.faceId to 42L }
+        assertEquals(catalogue, CatalogSort.RECENT.apply(catalogue, lastUsed = lastUsed))
+    }
+
+    @Test
+    fun recencyOnlyChangesTheRecentSort() {
+        val lastUsed = mapOf("00030" to 100L)
+        for (sort in listOf(CatalogSort.NAME, CatalogSort.NUMBER)) {
+            assertEquals("$sort", sort.apply(catalogue), sort.apply(catalogue, lastUsed = lastUsed))
+        }
+    }
+
+    @Test
+    fun aFaceIsAsRecentAsItsLatestUseOrProject() {
+        val projects = listOf(
+            // Opened after it was last edited: opening counts for the face.
+            project(id = 1, faceId = "00112", updatedAt = 300, importedAt = 700),
+            project(id = 2, faceId = "00112", updatedAt = 900, importedAt = 100),
+            project(id = 3, faceId = "00022", updatedAt = 50, importedAt = 50),
+        )
+        val recorded = mapOf("00022" to 80L, "00030" to 10L, "00112" to 400L)
+        assertEquals(
+            mapOf("00112" to 900L, "00022" to 80L, "00030" to 10L),
+            FaceRecency.of(recorded, projects),
+        )
+    }
+
+    @Test
+    fun searchMatchesNameDescriptionNumberAndAppIdIgnoringCase() {
+        val face = face("Aurora", 22).copy(description = "Soft gradients")
+        assertTrue(face.matches(""))
+        assertTrue(face.matches("  "))
+        assertTrue(face.matches("auro"))
+        assertTrue(face.matches("GRADIENT"))
+        assertTrue(face.matches("022"))
+        assertTrue(face.matches("dev.fitface.FACE22"))
+        assertTrue(face.matches(" aurora "))
+        assertFalse(face.matches("zenith"))
     }
 
     @Test
@@ -66,7 +124,7 @@ class SortOrderTest {
                 assertEquals(
                     "$sort reversed=$reversed",
                     catalogue.toSet(),
-                    sort.apply(catalogue, reversed).toSet(),
+                    sort.apply(catalogue, reversed, mapOf("00030" to 1L)).toSet(),
                 )
             }
         }

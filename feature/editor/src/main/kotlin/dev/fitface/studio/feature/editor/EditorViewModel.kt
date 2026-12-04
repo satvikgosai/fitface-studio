@@ -102,8 +102,17 @@ internal object EditGroups {
     fun next(): Long = last.incrementAndGet()
 }
 
+/**
+ * The widgets a queued colour was chosen for: the style shown, and each one's index with the
+ * widget that held it. A save can renumber the table, so the index alone is not the widget.
+ */
+private data class ColourTargets(val variant: String, val widgets: List<Triple<Int, Int, Int>>)
+
 /** A colour waiting for the save in progress, for the widget that was selected then. */
-private data class QueuedColour(val globalIndex: Int, val colorArgb: Int?, val group: Long)
+private data class QueuedColour(val targets: ColourTargets, val colorArgb: Int?, val group: Long)
+
+/** The same for a set: saved only if the same widgets are still picked when the save ends. */
+private data class QueuedSetColour(val targets: ColourTargets, val colorArgb: Int?, val group: Long)
 
 /** "Undid move", shown once after an undo or a redo. */
 data class HistoryNotice(val id: Long, val undone: Boolean, val kind: EditKind)
@@ -222,7 +231,7 @@ internal fun displayToStored(display: Int, origin: Int): Int = display - origin
 data class DuplicateNotice(val id: Long, val name: String)
 
 /** What a set of widgets can have done to all of them at once. Moves go through the nudge. */
-enum class SelectionAction { DUPLICATE, REMOVE }
+enum class SelectionAction { DUPLICATE, REMOVE, RESIZE, ROTATE, COLOUR }
 
 /**
  * A set edit that stopped partway. Each widget is its own commit, so the ones before the
@@ -413,9 +422,11 @@ class EditorViewModel @Inject constructor(
 
     /**
      * A quick-colour choice that arrived while another edit was saving: the latest wins and
-     * is saved as soon as the save ends, so a drag released mid-save is not lost.
+     * is saved as soon as the save ends, whatever that save was (an undo or a resize as much
+     * as another colour), so a drag released mid-save is not lost.
      */
     private var queuedColour: QueuedColour? = null
+    private var queuedSetColour: QueuedSetColour? = null
 
     /** The coroutine committing queued moves, while there is one. Undo waits for it. */
     private var moveWorker: Job? = null
@@ -708,36 +719,141 @@ class EditorViewModel @Inject constructor(
         )
     }
 
-    fun duplicateSelection() = runOnSelection(SelectionAction.DUPLICATE)
+    fun duplicateSelection() {
+        runOnSelection(SelectionAction.DUPLICATE, mutableState.value.multiSelection) { widget, variant, allStyles, group ->
+            repository.duplicateWidget(variant, widget.globalIndex, widget.type, widget.sequenceId,
+                widget.x, widget.y, applyToAllStyles = allStyles, group = group)
+        }
+    }
 
-    fun removeSelection() = runOnSelection(SelectionAction.REMOVE)
+    fun removeSelection() {
+        runOnSelection(SelectionAction.REMOVE, mutableState.value.multiSelection.sortedDescending()) { widget, variant, allStyles, group ->
+            repository.removeWidget(variant, widget.globalIndex, widget.type, widget.sequenceId,
+                widget.x, widget.y, requireFinal = false, applyToAllStyles = allStyles, group = group)
+        }
+    }
 
     /**
-     * Duplicates or removes every widget of the set, one at a time, through the same
-     * single-widget repository call the tray's own buttons make. Nothing below this knows
-     * a set exists.
+     * One rung of the resize ladder for every member that has one in that direction, each
+     * from its own original and about its own anchor, as its lone − or + would. A member at
+     * the end of its ladder, or that cannot be resized, is left as it is.
+     */
+    fun resizeSelection(grow: Boolean) {
+        val picked = selectionMembers { it.canResize && nextWidgetSize(it, grow) != null }
+        runOnSelection(SelectionAction.RESIZE, picked.map { it.globalIndex }) { widget, variant, allStyles, group ->
+            val start = picked.first { it.globalIndex == widget.globalIndex }
+            // Changed already, because it shares artwork with a member resized before it:
+            // another rung would take it two steps.
+            if (widget.width != start.width || widget.height != start.height) return@runOnSelection null
+            val next = nextWidgetSize(widget, grow) ?: return@runOnSelection null
+            repository.resizeWidget(variant, widget.globalIndex, widget.type, widget.sequenceId,
+                widget.x, widget.y, next.width, next.height, applyToAllStyles = allStyles, group = group)
+        }
+    }
+
+    /** One rotate step for every member that can take it, each about its own pivot. */
+    fun rotateSelection(clockwise: Boolean) {
+        val picked = selectionMembers { nextWidgetRotation(it, clockwise) != null }
+        runOnSelection(SelectionAction.ROTATE, picked.map { it.globalIndex }) { widget, variant, allStyles, group ->
+            val start = picked.first { it.globalIndex == widget.globalIndex }
+            if (widget.rotationTenths != start.rotationTenths) return@runOnSelection null
+            val next = nextWidgetRotation(widget, clockwise) ?: return@runOnSelection null
+            repository.rotateWidget(variant, widget.globalIndex, widget.sequenceId,
+                widget.x, widget.y, next, allStyles, group)
+        }
+    }
+
+    /**
+     * Recolours every member that has a colour, or with null returns each to its own original.
+     * Members without a colour are left alone. Like the lone Colour page, a choice made while
+     * a save runs is queued, and a run of choices under one [group] is one undo step.
+     */
+    fun setSelectionColor(colorArgb: Int?, group: Long) {
+        val current = mutableState.value
+        if (colorArgb != null && colorArgb ushr 24 != 0xFF) return
+        if (current.isWorking) {
+            colourTargets(current.multiSelection)?.let { queuedSetColour = QueuedSetColour(it, colorArgb, group) }
+            return
+        }
+        queuedSetColour = null
+        val picked = selectionMembers { colourChanges(it, colorArgb) }
+        runOnSelection(SelectionAction.COLOUR, picked.map { it.globalIndex }, group) {
+                widget, variant, allStyles, editGroup ->
+            when {
+                !colourChanges(widget, colorArgb) -> null
+                colorArgb == null -> repository.resetWidgetColor(variant, widget.globalIndex, widget.type,
+                    widget.sequenceId, widget.x, widget.y, allStyles, editGroup)
+                else -> repository.recolorWidget(variant, widget.globalIndex, widget.type,
+                    widget.sequenceId, widget.x, widget.y, colorArgb, allStyles, editGroup)
+            }
+        }
+    }
+
+    /**
+     * Saves a colour chosen while the edit that just ended was saving, for the widget or set
+     * it was chosen for, if that is still what is picked: the same widgets at the same indices
+     * in the same style. Otherwise it is dropped rather than painted on whatever took their place.
+     */
+    private fun saveQueuedColours() {
+        queuedColour?.let { queued ->
+            queuedColour = null
+            val selected = mutableState.value.selectedWidgetIndex
+            if (selected != null && colourTargets(listOf(selected)) == queued.targets) {
+                setSelectedWidgetColor(queued.colorArgb, queued.group)
+            }
+        }
+        queuedSetColour?.let { queued ->
+            queuedSetColour = null
+            if (colourTargets(mutableState.value.multiSelection) == queued.targets) {
+                setSelectionColor(queued.colorArgb, queued.group)
+            }
+        }
+    }
+
+    /** [indices] as a queued colour names them, or null if there are none or one is gone. */
+    private fun colourTargets(indices: List<Int>): ColourTargets? {
+        val snapshot = mutableState.value.snapshot ?: return null
+        if (indices.isEmpty()) return null
+        return ColourTargets(snapshot.selectedVariant.basename, indices.map { index ->
+            val widget = snapshot.widgets.firstOrNull { it.globalIndex == index } ?: return null
+            Triple(index, widget.type, widget.sequenceId)
+        })
+    }
+
+    /** The picked widgets [applies] to, in pick order. */
+    private fun selectionMembers(applies: (WidgetGuide) -> Boolean): List<WidgetGuide> {
+        val snapshot = mutableState.value.snapshot ?: return emptyList()
+        return mutableState.value.multiSelection
+            .mapNotNull { index -> snapshot.widgets.firstOrNull { it.globalIndex == index } }
+            .filter(applies)
+    }
+
+    /**
+     * Runs one single-widget repository call per member of the set, in [order]. Nothing below
+     * this knows a set exists.
      *
      * Removal goes **highest index first**. Removing a widget renumbers only the ones after
      * it, so taking them from the top leaves every index still to go naming the widget it
      * was picked as. Duplicates append at the end and renumber nothing, so they go in pick
-     * order, which is the order the copies stack in.
+     * order, which is the order the copies stack in. Resizing, turning and recolouring
+     * renumber nothing either.
      *
-     * **There is no rollback across commits** — the same honest limit as importing a set.
-     * It stops at the first refusal, keeps what committed, publishes the snapshot that
-     * produced, and says how far it got.
+     * [edit] is handed each member as the latest snapshot has it, and returns null to leave it
+     * alone. **There is no rollback across commits** — the same honest limit as importing a
+     * set. It stops at the first refusal, keeps what committed, publishes the snapshot that
+     * produced, and says how far it got. Every commit shares [group], so it is one undo step.
      */
-    private fun runOnSelection(action: SelectionAction) {
+    private fun runOnSelection(
+        action: SelectionAction,
+        order: List<Int>,
+        group: Long = EditGroups.next(),
+        edit: suspend (widget: WidgetGuide, variant: String, allStyles: Boolean, group: Long) -> EditorSnapshot?,
+    ) {
         val start = mutableState.value
         val snapshot = start.snapshot ?: return
-        if (start.isWorking || start.multiSelection.isEmpty()) return
-        val order = when (action) {
-            SelectionAction.REMOVE -> start.multiSelection.sortedDescending()
-            SelectionAction.DUPLICATE -> start.multiSelection
-        }
+        if (start.isWorking || start.multiSelection.isEmpty() || order.isEmpty()) return
         val variant = snapshot.selectedVariant.basename
         val allStyles = start.applyWidgetEditsToAllStyles
-        // One undo step for the whole set, however many commits it takes.
-        val group = EditGroups.next()
         viewModelScope.launch {
             // A structural edit renumbers global indices and a queued move names one, the
             // reason `operate` drops them too.
@@ -753,6 +869,7 @@ class EditorViewModel @Inject constructor(
             var latest = snapshot
             val copies = mutableListOf<Int>()
             var done = 0
+            var committed = false
             var failure: Throwable? = null
             for (index in order) {
                 val widget = latest.widgets.firstOrNull { it.globalIndex == index }
@@ -761,19 +878,12 @@ class EditorViewModel @Inject constructor(
                     break
                 }
                 try {
-                    latest = when (action) {
-                        SelectionAction.DUPLICATE -> repository.duplicateWidget(
-                            variant, widget.globalIndex, widget.type, widget.sequenceId,
-                            widget.x, widget.y, applyToAllStyles = allStyles, group = group,
-                        )
-                        SelectionAction.REMOVE -> repository.removeWidget(
-                            variant, widget.globalIndex, widget.type, widget.sequenceId,
-                            widget.x, widget.y, requireFinal = false, applyToAllStyles = allStyles,
-                            group = group,
-                        )
-                    }
-                    if (action == SelectionAction.DUPLICATE) {
-                        latest.widgets.maxByOrNull { it.ordinal }?.globalIndex?.let(copies::add)
+                    edit(widget, variant, allStyles, group)?.let { next ->
+                        latest = next
+                        committed = true
+                        if (action == SelectionAction.DUPLICATE) {
+                            latest.widgets.maxByOrNull { it.ordinal }?.globalIndex?.let(copies::add)
+                        }
                     }
                     done++
                 } catch (cancelled: CancellationException) {
@@ -783,8 +893,13 @@ class EditorViewModel @Inject constructor(
                     break
                 }
             }
-            if (done == 0) {
-                failure?.let(::showFailure)
+            if (!committed) {
+                if (failure != null) {
+                    showFailure(failure)
+                } else {
+                    mutableState.value = mutableState.value.copy(isWorking = false)
+                }
+                saveQueuedColours()
                 return@launch
             }
             directInstaller.payloadChanged()
@@ -793,9 +908,9 @@ class EditorViewModel @Inject constructor(
                 // The copies sit exactly on their originals, so they are what the arrows
                 // should move next.
                 action == SelectionAction.DUPLICATE && failure == null -> copies
-                action == SelectionAction.DUPLICATE -> start.multiSelection
                 // What was not removed keeps its index, because removal went from the top.
-                else -> start.multiSelection.filter { it in remaining }
+                action == SelectionAction.REMOVE -> start.multiSelection.filter { it in remaining }
+                else -> start.multiSelection
             }
             mutableState.value = mutableState.value.copy(
                 snapshot = latest,
@@ -819,6 +934,7 @@ class EditorViewModel @Inject constructor(
                     )
                 },
             )
+            saveQueuedColours()
         }
     }
 
@@ -1838,7 +1954,8 @@ class EditorViewModel @Inject constructor(
 
     /**
      * Keeps a nudged widget on the panel: at least [offFaceKeepVisible] of it, so it can hang
-     * partly past an edge (issue #14) yet always be tapped again.
+     * partly past an edge (issue #14) yet always be tapped again — all of it across a
+     * straight Rule ([keepOnFace]).
      *
      * A nudge works in *stored* coordinates, and a stored coordinate is legitimately
      * negative — it is an offset from whatever the widget is positioned against, and a
@@ -1867,7 +1984,7 @@ class EditorViewModel @Inject constructor(
                     extent = widget.visualBounds.width,
                     canvasExtent = snapshot.preview.width,
                     drawOffset = widget.visualOffsetX,
-                    keepVisible = offFaceKeepVisible(widget.visualBounds.width),
+                    keepVisible = keepOnFace(widget, widget.visualBounds.width, horizontal = true),
                 ).roundToInt(),
                 origin = widget.originX,
             ),
@@ -1878,7 +1995,7 @@ class EditorViewModel @Inject constructor(
                     extent = widget.visualBounds.height,
                     canvasExtent = snapshot.preview.height,
                     drawOffset = widget.visualOffsetY,
-                    keepVisible = offFaceKeepVisible(widget.visualBounds.height),
+                    keepVisible = keepOnFace(widget, widget.visualBounds.height, horizontal = false),
                 ).roundToInt(),
                 origin = widget.originY,
             ),
@@ -2095,7 +2212,8 @@ class EditorViewModel @Inject constructor(
         val current = mutableState.value
         if (current.isWorking) {
             if (group != null) {
-                current.selectedWidgetIndex?.let { queuedColour = QueuedColour(it, colorArgb, group) }
+                current.selectedWidgetIndex?.let { colourTargets(listOf(it)) }
+                    ?.let { queuedColour = QueuedColour(it, colorArgb, group) }
             }
             return
         }
@@ -2108,7 +2226,7 @@ class EditorViewModel @Inject constructor(
         if (colorArgb != null && colorArgb ushr 24 != 0xFF) return
         val style = snapshot.selectedVariant.basename
         val allStyles = current.applyWidgetEditsToAllStyles
-        operate(then = ::saveQueuedColour) {
+        operate {
             if (colorArgb == null) {
                 repository.resetWidgetColor(style, selected.globalIndex, selected.type,
                     selected.sequenceId, selected.x, selected.y, allStyles, group)
@@ -2119,14 +2237,9 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    /** Saves the colour queued during the last save, if the same widget is still selected. */
-    private fun saveQueuedColour() {
-        val queued = queuedColour ?: return
-        queuedColour = null
-        if (mutableState.value.selectedWidgetIndex == queued.globalIndex) {
-            setSelectedWidgetColor(queued.colorArgb, queued.group)
-        }
-    }
+    /** Whether [colour], or the original for null, would change [widget]'s colour. */
+    private fun colourChanges(widget: WidgetGuide, colour: Int?): Boolean =
+        widget.colorArgb != null && widget.colorArgb != (colour ?: widget.originalColorArgb ?: widget.colorArgb)
 
     fun removeSelectedWidget() {
         val snapshot = mutableState.value.snapshot ?: return
@@ -2266,8 +2379,6 @@ class EditorViewModel @Inject constructor(
 
     private fun operate(
         onSuccess: (EditorUiState) -> EditorUiState = { it },
-        /** Runs once the edit has landed or failed and the editor is idle again. */
-        then: () -> Unit = {},
         block: suspend () -> EditorSnapshot,
     ) {
         viewModelScope.launch {
@@ -2309,7 +2420,8 @@ class EditorViewModel @Inject constructor(
                     )
                 }
                 .onFailure(::showFailure)
-            then()
+            // The editor is idle again: a colour chosen while this saved goes in now.
+            saveQueuedColours()
         }
     }
 

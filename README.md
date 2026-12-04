@@ -1,10 +1,10 @@
-# FitFace Studio
+# <img src="app/store-assets/icon-512.svg" alt="FitFace Studio logo" width="23"> FitFace Studio
 
 [![APK downloads](https://img.shields.io/github/downloads/satvikgosai/fitface-studio/total?label=APK%20downloads)](https://github.com/satvikgosai/fitface-studio/releases)
 
 | Application ID | `dev.fitface.studio` |
 | --- | --- |
-| Version | `0.3.1` (code `31`) |
+| Version | `0.3.2` (code `32`) |
 | Android | 9.0 (SDK 28) or newer |
 
 An Android app for browsing, editing and installing Fit3 (SM-R390) watch faces.
