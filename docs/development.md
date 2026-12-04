@@ -5,7 +5,8 @@
 Android Studio with its bundled JBR, Android SDK 36, and the checked-in Gradle
 wrapper. Pass the JBR explicitly instead of relying on the system Java. Java 17
 is the compilation target; the bundled runtime can be newer (the recorded local
-verification used JBR 25.0.2). CI uses Temurin 17.
+verification used JBR 25.0.2). The release build uses Temurin 17; the test workflow uses
+Temurin 21, because Robolectric needs Java 21 for SDK 36.
 
 ```bash
 JBR='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
