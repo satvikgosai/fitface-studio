@@ -2,6 +2,7 @@ package dev.fitface.studio.core.format
 
 /**
  * Which Rules reach past the face in a way a watch is not known to survive (issue #20).
+ * Install warns about each one and still sends; see `DeliveryChecks`.
  *
  * The watch draws a Rule with LVGL's `lv_line`, its points the stored endpoints as they are,
  * and only from the first endpoint to the share of the way the reading has got: the update
@@ -9,12 +10,12 @@ package dev.fitface.studio.core.format
  * as the firmware's signed division truncates. A piece whose two points share a `y` is drawn
  * flat, its thickness centred on that `y`: rows `y - t/2` to `y + (t-1)/2`.
  *
- * - **Flat past the top or bottom: refused.** A flat 4 px line at `y = 0`, rows -2..1,
+ * - **Flat past the top or bottom: reported.** A flat 4 px line at `y = 0`, rows -2..1,
  *   boot-looped a watch; at `y = 3` it drew. Flat lines past the left or right edge drew.
- * - **Upright past any edge: refused.** No catalogue face has one and none has been sent,
+ * - **Upright past any edge: reported.** No catalogue face has one and none has been sent,
  *   so nothing shows which edges are safe.
  * - **Slanted: allowed.** Catalogue lines cross every edge (`00066` from `y = 0` and to
- *   `y = 404`, `00089` from `y = 419` at 59 px). A slanted line is still refused when a
+ *   `y = 404`, `00089` from `y = 419` at 59 px). A slanted line is still reported when a
  *   low reading draws a flat piece of it past the top or bottom; no catalogue line does.
  *
  * Round caps are not counted: they are drawn the way slanted lines are.
@@ -51,7 +52,7 @@ internal object RuleEdges {
         return null
     }
 
-    /** Every Rule of [entry] that [crossing] refuses, with how. */
+    /** Every Rule of [entry] that [crossing] reports, with how. */
     fun crossings(entry: ContainerEntry): List<Pair<WidgetRecord, Crossing>> {
         val panel = FaceRecordParser.panelSize(entry)
         if (panel.width <= 0 || panel.height <= 0) return emptyList()

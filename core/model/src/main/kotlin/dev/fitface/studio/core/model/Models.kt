@@ -1099,7 +1099,7 @@ data class EditorSnapshot(
     val deliveryRefusals: List<String> = emptyList(),
     /** Styles, and the always-on display, with no widgets: sendable, but say so first. */
     val emptyVariants: List<String> = emptyList(),
-    /** Lines that keep this face from being sent until they are moved onto it. */
+    /** Straight lines past the face a watch is not known to survive: sendable, but say so first. */
     val linesPastEdge: List<LinePastEdge> = emptyList(),
     /** Styles, and the always-on display, holding more pictures than any Samsung face: sendable, but say so first. */
     val heavyPictures: List<HeavyPictures> = emptyList(),

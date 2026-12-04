@@ -102,11 +102,17 @@ internal object EditGroups {
     fun next(): Long = last.incrementAndGet()
 }
 
+/**
+ * The widgets a queued colour was chosen for: the style shown, and each one's index with the
+ * widget that held it. A save can renumber the table, so the index alone is not the widget.
+ */
+private data class ColourTargets(val variant: String, val widgets: List<Triple<Int, Int, Int>>)
+
 /** A colour waiting for the save in progress, for the widget that was selected then. */
-private data class QueuedColour(val globalIndex: Int, val colorArgb: Int?, val group: Long)
+private data class QueuedColour(val targets: ColourTargets, val colorArgb: Int?, val group: Long)
 
 /** The same for a set: saved only if the same widgets are still picked when the save ends. */
-private data class QueuedSetColour(val selection: List<Int>, val colorArgb: Int?, val group: Long)
+private data class QueuedSetColour(val targets: ColourTargets, val colorArgb: Int?, val group: Long)
 
 /** "Undid move", shown once after an undo or a redo. */
 data class HistoryNotice(val id: Long, val undone: Boolean, val kind: EditKind)
@@ -416,7 +422,8 @@ class EditorViewModel @Inject constructor(
 
     /**
      * A quick-colour choice that arrived while another edit was saving: the latest wins and
-     * is saved as soon as the save ends, so a drag released mid-save is not lost.
+     * is saved as soon as the save ends, whatever that save was (an undo or a resize as much
+     * as another colour), so a drag released mid-save is not lost.
      */
     private var queuedColour: QueuedColour? = null
     private var queuedSetColour: QueuedSetColour? = null
@@ -765,14 +772,12 @@ class EditorViewModel @Inject constructor(
         val current = mutableState.value
         if (colorArgb != null && colorArgb ushr 24 != 0xFF) return
         if (current.isWorking) {
-            if (current.multiSelection.isNotEmpty()) {
-                queuedSetColour = QueuedSetColour(current.multiSelection, colorArgb, group)
-            }
+            colourTargets(current.multiSelection)?.let { queuedSetColour = QueuedSetColour(it, colorArgb, group) }
             return
         }
         queuedSetColour = null
         val picked = selectionMembers { colourChanges(it, colorArgb) }
-        runOnSelection(SelectionAction.COLOUR, picked.map { it.globalIndex }, group, then = ::saveQueuedSetColour) {
+        runOnSelection(SelectionAction.COLOUR, picked.map { it.globalIndex }, group) {
                 widget, variant, allStyles, editGroup ->
             when {
                 !colourChanges(widget, colorArgb) -> null
@@ -784,12 +789,35 @@ class EditorViewModel @Inject constructor(
         }
     }
 
-    private fun saveQueuedSetColour() {
-        val queued = queuedSetColour ?: return
-        queuedSetColour = null
-        if (mutableState.value.multiSelection == queued.selection) {
-            setSelectionColor(queued.colorArgb, queued.group)
+    /**
+     * Saves a colour chosen while the edit that just ended was saving, for the widget or set
+     * it was chosen for, if that is still what is picked: the same widgets at the same indices
+     * in the same style. Otherwise it is dropped rather than painted on whatever took their place.
+     */
+    private fun saveQueuedColours() {
+        queuedColour?.let { queued ->
+            queuedColour = null
+            val selected = mutableState.value.selectedWidgetIndex
+            if (selected != null && colourTargets(listOf(selected)) == queued.targets) {
+                setSelectedWidgetColor(queued.colorArgb, queued.group)
+            }
         }
+        queuedSetColour?.let { queued ->
+            queuedSetColour = null
+            if (colourTargets(mutableState.value.multiSelection) == queued.targets) {
+                setSelectionColor(queued.colorArgb, queued.group)
+            }
+        }
+    }
+
+    /** [indices] as a queued colour names them, or null if there are none or one is gone. */
+    private fun colourTargets(indices: List<Int>): ColourTargets? {
+        val snapshot = mutableState.value.snapshot ?: return null
+        if (indices.isEmpty()) return null
+        return ColourTargets(snapshot.selectedVariant.basename, indices.map { index ->
+            val widget = snapshot.widgets.firstOrNull { it.globalIndex == index } ?: return null
+            Triple(index, widget.type, widget.sequenceId)
+        })
     }
 
     /** The picked widgets [applies] to, in pick order. */
@@ -819,7 +847,6 @@ class EditorViewModel @Inject constructor(
         action: SelectionAction,
         order: List<Int>,
         group: Long = EditGroups.next(),
-        then: () -> Unit = {},
         edit: suspend (widget: WidgetGuide, variant: String, allStyles: Boolean, group: Long) -> EditorSnapshot?,
     ) {
         val start = mutableState.value
@@ -872,7 +899,7 @@ class EditorViewModel @Inject constructor(
                 } else {
                     mutableState.value = mutableState.value.copy(isWorking = false)
                 }
-                then()
+                saveQueuedColours()
                 return@launch
             }
             directInstaller.payloadChanged()
@@ -907,7 +934,7 @@ class EditorViewModel @Inject constructor(
                     )
                 },
             )
-            then()
+            saveQueuedColours()
         }
     }
 
@@ -2185,7 +2212,8 @@ class EditorViewModel @Inject constructor(
         val current = mutableState.value
         if (current.isWorking) {
             if (group != null) {
-                current.selectedWidgetIndex?.let { queuedColour = QueuedColour(it, colorArgb, group) }
+                current.selectedWidgetIndex?.let { colourTargets(listOf(it)) }
+                    ?.let { queuedColour = QueuedColour(it, colorArgb, group) }
             }
             return
         }
@@ -2198,7 +2226,7 @@ class EditorViewModel @Inject constructor(
         if (colorArgb != null && colorArgb ushr 24 != 0xFF) return
         val style = snapshot.selectedVariant.basename
         val allStyles = current.applyWidgetEditsToAllStyles
-        operate(then = ::saveQueuedColour) {
+        operate {
             if (colorArgb == null) {
                 repository.resetWidgetColor(style, selected.globalIndex, selected.type,
                     selected.sequenceId, selected.x, selected.y, allStyles, group)
@@ -2212,15 +2240,6 @@ class EditorViewModel @Inject constructor(
     /** Whether [colour], or the original for null, would change [widget]'s colour. */
     private fun colourChanges(widget: WidgetGuide, colour: Int?): Boolean =
         widget.colorArgb != null && widget.colorArgb != (colour ?: widget.originalColorArgb ?: widget.colorArgb)
-
-    /** Saves the colour queued during the last save, if the same widget is still selected. */
-    private fun saveQueuedColour() {
-        val queued = queuedColour ?: return
-        queuedColour = null
-        if (mutableState.value.selectedWidgetIndex == queued.globalIndex) {
-            setSelectedWidgetColor(queued.colorArgb, queued.group)
-        }
-    }
 
     fun removeSelectedWidget() {
         val snapshot = mutableState.value.snapshot ?: return
@@ -2360,8 +2379,6 @@ class EditorViewModel @Inject constructor(
 
     private fun operate(
         onSuccess: (EditorUiState) -> EditorUiState = { it },
-        /** Runs once the edit has landed or failed and the editor is idle again. */
-        then: () -> Unit = {},
         block: suspend () -> EditorSnapshot,
     ) {
         viewModelScope.launch {
@@ -2403,7 +2420,8 @@ class EditorViewModel @Inject constructor(
                     )
                 }
                 .onFailure(::showFailure)
-            then()
+            // The editor is idle again: a colour chosen while this saved goes in now.
+            saveQueuedColours()
         }
     }
 

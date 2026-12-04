@@ -2,7 +2,9 @@ package dev.fitface.studio.core.data
 
 import android.content.Context
 import android.content.Intent
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -37,7 +39,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Context.updatePreferences by preferencesDataStore(name = "app_update")
+private val Context.updatePreferences by preferencesDataStore(
+    name = "app_update",
+    // When the last check ran and what it found: an unreadable file starts again empty, which
+    // only brings the next daily check forward, rather than failing every check.
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 private val LastCheckKey = longPreferencesKey("last_check_millis")
 private val NewestKey = stringPreferencesKey("newest_version")
@@ -156,9 +163,16 @@ class AppUpdater @Inject internal constructor(
         val offered = newest?.takeIf { candidate -> current != null && candidate.version > current }
         currentCoroutineContext().ensureActive()
         // The dialog is about to offer this, so the menu's dot has done its job. The entry
-        // keeps saying "Update available" until it is installed.
-        remember(newest?.version, current, seen = offered?.version)
-        whatsNew.remember(releases)
+        // keeps saying "Update available" until it is installed. Only bookkeeping: a write
+        // that fails is logged, and the dialog still says what the feed held.
+        try {
+            remember(newest?.version, current, seen = offered?.version)
+            whatsNew.remember(releases)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnostics.warn(TAG, "update check could not record what it found", error.message)
+        }
         downloads.forgetStale(keep = offered)
         diagnostics.info(
             TAG,

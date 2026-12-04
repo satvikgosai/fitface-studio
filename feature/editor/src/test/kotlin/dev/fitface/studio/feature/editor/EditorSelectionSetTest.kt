@@ -543,6 +543,23 @@ class EditorSelectionSetTest {
         assertEquals(setOf<Long?>(9), repository.groups.drop(2).toSet())
     }
 
+    @Test fun aSetColourChosenWhileTheSetResizesIsSavedAfterIt() {
+        val (vm, repository) = opened(listOf(
+            resizable(1, 20).copy(colorArgb = Red), resizable(2, 120).copy(colorArgb = Red),
+        ))
+        vm.beginSelection(1); vm.toggleInSelection(2)
+        repository.resizeGate = CompletableDeferred()
+        vm.resizeSelection(grow = true)
+        settle()
+        assertTrue(vm.state.value.isWorking)
+        vm.setSelectionColor(Blue, group = 9)
+        repository.resizeGate!!.complete(Unit)
+        settle()
+        assertEquals(listOf(1, 2), repository.resized.map { it.first })
+        assertEquals(listOf(1 to Blue, 2 to Blue), repository.recoloured)
+        assertFalse(vm.state.value.isWorking)
+    }
+
     @Test fun aSetResizeThatStopsSaysHowFar() {
         val (vm, repository) = opened(listOf(resizable(1, 20), resizable(2, 120), resizable(3, 220)))
         vm.beginSelection(1); vm.toggleInSelection(2); vm.toggleInSelection(3)
@@ -650,11 +667,14 @@ class EditorSelectionSetTest {
         val recoloured = mutableListOf<Pair<Int, Int?>>()
         /** When set, every recolour waits for it: a save still running. */
         var gate: CompletableDeferred<Unit>? = null
+        /** When set, every resize waits for it. */
+        var resizeGate: CompletableDeferred<Unit>? = null
         /** Widgets that share artwork: resizing one resizes the others, as a container does. */
         var sharedArtwork: Set<Int> = emptySet()
         override suspend fun resizeWidget(styleName: String, globalIndex: Int, widgetType: Int, sequenceId: Int,
             x: Int, y: Int, width: Int, height: Int, applyToAllStyles: Boolean, group: Long?): EditorSnapshot {
             identify(globalIndex, sequenceId)
+            resizeGate?.await()
             resized += Triple(globalIndex, width, height)
             groups += group
             val together = if (globalIndex in sharedArtwork) sharedArtwork else setOf(globalIndex)

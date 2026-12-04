@@ -27,7 +27,7 @@ How to write this changelog
   that strays from that.
 -->
 
-## Unreleased
+## 0.3.2 (code `32`) — 2026-12-04
 
 Fixed:
 
@@ -41,6 +41,8 @@ Fixed:
   keep working however many you make.
 - **Recent↓** on **Watch faces** puts the faces you last worked on first, instead of the
   ones the store published last.
+- A colour chosen on the Canvas **Colour** page while another change was still saving, such
+  as an **Undo**, was lost. It is now saved once that change is done.
 
 Added:
 
